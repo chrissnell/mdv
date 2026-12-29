@@ -23,10 +23,23 @@ enum DefaultHandler {
         group.notify(queue: .main) { done(failure) }
     }
 
-    /// Claims markdown files once, and only when installed, so a later change of heart sticks.
-    static func registerOnFirstLaunch() {
-        guard !UserDefaults.standard.bool(forKey: "didRegister"),
+    private static var isDefault: Bool {
+        types.first.flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+    }
+
+    /// Offers once, and only when installed, so either answer sticks.
+    static func offerOnFirstLaunch(in window: NSWindow) {
+        guard !UserDefaults.standard.bool(forKey: "didRegister"), !isDefault,
               Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent == "Applications" else { return }
-        register { _ in }
+        UserDefaults.standard.set(true, forKey: "didRegister")
+        let alert = NSAlert()
+        alert.messageText = "Open Markdown files with mdv?"
+        alert.informativeText = "You can change this later with mdv → Make Default Markdown Viewer."
+        alert.addButton(withTitle: "Make Default")
+        alert.addButton(withTitle: "Not Now")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            register { error in if let error { NSAlert(error: error).runModal() } }
+        }
     }
 }

@@ -22,9 +22,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `mdv --theme x` writes our defaults from another process.
         UserDefaults.standard.addObserver(self, forKeyPath: "theme", options: [], context: nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         if windows.isEmpty { openDocument(nil) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { DefaultHandler.registerOnFirstLaunch() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if let window = self.windows.first?.window { DefaultHandler.offerOnFirstLaunch(in: window) }
+        }
     }
 
     override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
