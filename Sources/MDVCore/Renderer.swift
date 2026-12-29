@@ -69,9 +69,11 @@ public final class Renderer {
         blocks(of: doc, context)
     }
 
-    static func splitFrontMatter(_ s: String) -> (String?, String) {
+    static func splitFrontMatter(_ source: String) -> (String?, String) {
+        let s = source.unicodeScalars.first == "\u{feff}" ? String(source.unicodeScalars.dropFirst()) : source
         guard s.hasPrefix("---\n") || s.hasPrefix("---\r\n") else { return (nil, s) }
-        let lines = s.split(separator: "\n", omittingEmptySubsequences: false)
+        // CRLF is a single Character, distinct from "\n".
+        let lines = s.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
         func isFence(_ l: Substring) -> Bool { l.trimmingCharacters(in: .whitespacesAndNewlines) == "---" }
         // Require a key on the next line so a leading thematic break isn't swallowed.
         guard lines.count > 2, lines[1].contains(":"),
@@ -440,9 +442,9 @@ public final class Renderer {
         guard depth < Self.maxDepth else { return append(plainText(parent), node, extra) }
         depth += 1
         defer { depth -= 1 }
-        var stack = [node]      // grows with inline HTML such as <kbd>…</kbd>
+        var stack = [(node: node, extra: extra)]      // grows with inline HTML such as <kbd>…</kbd>
         for n in children(first) {
-            let current = stack.last!
+            let (current, extra) = stack.last!
             switch type(n) {
             case "text": append(literal(n), current, extra)
             case "softbreak": append(" ", current, extra)
@@ -461,7 +463,7 @@ public final class Renderer {
                 let id = literal(n)
                 append(id, current.child("sup").child("a"),
                        extra.merging(linkAttributes("#fn-\(id)")) { $1 }.merging(raise(current)) { $1 })
-            case "html_inline": inlineHTML(literal(n), &stack, extra)
+            case "html_inline": inlineHTML(literal(n), &stack)
             default: inlines(of: n, current, extra)
             }
         }
@@ -506,11 +508,18 @@ public final class Renderer {
         out.append(text)
     }
 
+    /// Relative references become file URLs. A `#fragment` is kept, and a `?query` dropped, as files have none.
     public static func resolve(_ href: String, _ base: URL?) -> URL? {
         if let url = URL(string: href), url.scheme != nil { return url }
-        let path = href.removingPercentEncoding ?? href
-        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
-        return base.map { URL(fileURLWithPath: path, relativeTo: $0).standardizedFileURL }
+        let parts = href.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let target = parts.first?.prefix(while: { $0 != "?" }), !target.isEmpty else { return nil }
+        // Split before decoding, so an escaped `%23` stays part of the name.
+        let path = target.removingPercentEncoding ?? String(target)
+        let file = path.hasPrefix("/") ? URL(fileURLWithPath: path)
+            : base.map { URL(fileURLWithPath: path, relativeTo: $0).standardizedFileURL }
+        guard parts.count > 1, let file, var components = URLComponents(url: file, resolvingAgainstBaseURL: true) else { return file }
+        components.fragment = parts[1].removingPercentEncoding ?? String(parts[1])
+        return components.url
     }
 
     private func addAnchor(_ title: String, at location: Int) {
@@ -550,14 +559,14 @@ public final class Renderer {
             for m in Self.attribute.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let key = Range(m.range(at: 1), in: text) else { continue }
                 let value = (2...4).lazy.compactMap { Range(m.range(at: $0), in: text) }.first
-                attributes[text[key].lowercased()] = value.map { String(text[$0]) } ?? ""
+                attributes[text[key].lowercased()] = value.map { Renderer.decodeEntities(String(text[$0])) } ?? ""
             }
         }
         private static let attribute = try! NSRegularExpression(pattern: #"([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
     }
 
-    private func inlineHTML(_ raw: String, _ stack: inout [StyleNode], _ extra: Attributes) {
-        guard let tag = Tag(raw), let node = stack.last else { return }
+    private func inlineHTML(_ raw: String, _ stack: inout [(node: StyleNode, extra: Attributes)]) {
+        guard let tag = Tag(raw), let (node, extra) = stack.last else { return }
         switch tag.name {
         case "br": append("\u{2028}", node, extra)
         case "img":
@@ -565,8 +574,12 @@ public final class Renderer {
                   width: tag.attributes["width"].flatMap { Double($0) }.map { CGFloat($0) }, node, extra)
         default:
             guard let mapped = Self.inlineTags[tag.name] else { return }
-            if !tag.closing { if stack.count < Self.maxDepth { stack.append(node.child(mapped)) } }
-            else if stack.count > 1, node.tag == mapped { stack.removeLast() }
+            if tag.closing {
+                if stack.count > 1, node.tag == mapped { stack.removeLast() }
+            } else if stack.count < Self.maxDepth {
+                let link = mapped == "a" ? linkAttributes(tag.attributes["href"] ?? "") : [:]
+                stack.append((node.child(mapped), extra.merging(link) { $1 }))
+            }
         }
     }
 

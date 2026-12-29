@@ -80,6 +80,37 @@ final class RendererTests: XCTestCase {
         let base = URL(fileURLWithPath: "/docs/readme.md")
         XCTAssertEqual(Renderer.resolve("../a%20b.md", base)?.path, "/a b.md")
         XCTAssertEqual(Renderer.resolve("https://x.dev/a", base)?.absoluteString, "https://x.dev/a")
+        XCTAssertEqual(Renderer.resolve("img.png?raw=true", base)?.path, "/docs/img.png")
+        XCTAssertEqual(Renderer.resolve("/a.md#top", nil)?.path, "/a.md")
+        XCTAssertNil(Renderer.resolve("", base))
+    }
+
+    func testHashesInPathsAreNotFragments() {
+        let base = URL(fileURLWithPath: "/docs/C#/readme.md")
+        let plain = Renderer.resolve("other.md", base)
+        XCTAssertEqual(plain?.path, "/docs/C#/other.md")
+        XCTAssertNil(plain?.fragment)
+        let anchored = Renderer.resolve("f%23.md?x#some-heading", base)
+        XCTAssertEqual(anchored?.path, "/docs/C#/f#.md")
+        XCTAssertEqual(anchored?.fragment, "some-heading")
+    }
+
+    func testInlineHTMLLinks() {
+        let doc = render("see <a href=\"https://x.dev/?a=1&amp;b=2\">the *site*</a> now")
+        XCTAssertEqual(doc.text.string, "see the site now\n")
+        for word in ["the", "site"] { XCTAssertEqual(attribute(.link, of: word, in: doc) as? String, "https://x.dev/?a=1&b=2") }
+        XCTAssertNil(attribute(.link, of: "now", in: doc))
+        let block = render("<p><a href=\"https://x.dev/?a=1&amp;b=2\">here</a></p>")
+        XCTAssertEqual(attribute(.link, of: "here", in: block) as? String, "https://x.dev/?a=1&b=2")
+    }
+
+    func testFrontMatterWithWindowsLineEndingsOrByteOrderMark() {
+        for source in ["---\r\ntitle: x\r\n---\r\nbody\r\n", "\u{feff}---\ntitle: x\n---\nbody\n"] {
+            let (front, body) = Renderer.splitFrontMatter(source)
+            XCTAssertEqual(front, "title: x")
+            XCTAssertEqual(body, "body\n")
+            XCTAssertEqual(render(source).text.string, "title: x\nbody\n")
+        }
     }
 
     func testLargeFilesPreviewThenComplete() {
