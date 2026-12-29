@@ -28,6 +28,20 @@ public struct Diagram: Hashable {
     }
 }
 
+/// What to show for a diagram.
+public enum Drawing {
+    case image(NSImage)
+    /// Not drawn yet. The stand-in, usually the previous drawing, holds its place.
+    case pending(NSImage)
+    /// Can't be drawn, so shows as code.
+    case source
+
+    /// Empty space, by default roughly the height of a small diagram.
+    static func blank(_ size: NSSize = NSSize(width: 400, height: 200)) -> NSImage {
+        NSImage(size: size, flipped: false) { _ in true }
+    }
+}
+
 /// A drawn diagram that shrinks to fit its column.
 final class DiagramAttachment: NSTextAttachment {
     let background: NSColor

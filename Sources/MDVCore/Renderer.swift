@@ -34,7 +34,7 @@ public final class Renderer {
     private var marker: (text: NSAttributedString, x: CGFloat)?
     private var footnotes = 0
     private var diagrams: [Diagram] = []
-    private let drawing: (Diagram) -> NSImage?
+    private let drawing: (Diagram, Int) -> Drawing
     private lazy var diagramTheme = Diagram.theme(for: body.style, link: body.child("a").style.color)
     private var depth = 0
     /// Recursion stops here; anything nested deeper is shown as plain text.
@@ -42,15 +42,15 @@ public final class Renderer {
 
     private static let registerExtensions: Void = cmark_gfm_core_extensions_ensure_registered()
 
-    /// Diagrams that `drawing` has no image for show as their source.
+    /// `drawing` is asked for each diagram, with its position among them.
     public static func render(_ markdown: String, sheet: Stylesheet, baseURL: URL?,
-                              drawing: @escaping (Diagram) -> NSImage? = { _ in nil }) -> RenderedDocument {
+                              drawing: @escaping (Diagram, Int) -> Drawing = { _, _ in .source }) -> RenderedDocument {
         let r = Renderer(sheet: sheet, baseURL: baseURL, drawing: drawing)
         r.run(markdown)
         return RenderedDocument(text: r.out, anchors: r.anchors, body: r.body.style, diagrams: r.diagrams)
     }
 
-    private init(sheet: Stylesheet, baseURL: URL?, drawing: @escaping (Diagram) -> NSImage?) {
+    private init(sheet: Stylesheet, baseURL: URL?, drawing: @escaping (Diagram, Int) -> Drawing) {
         self.drawing = drawing
         body = .body(sheet)
         self.baseURL = baseURL
@@ -277,18 +277,23 @@ public final class Renderer {
         markCode(code, in: c.node.child("pre", cls), from: blockStart)
     }
 
-    /// Returns false if the diagram isn't drawn yet, or can't be.
+    /// Returns false if the diagram can't be drawn.
     private func diagram(_ source: String, _ c: Context) -> Bool {
         let diagram = Diagram(source: source, theme: diagramTheme)
         diagrams.append(diagram)
-        guard let image = drawing(diagram) else { return false }
+        let image: NSImage, isDrawn: Bool
+        switch drawing(diagram, diagrams.count - 1) {
+        case .image(let drawn): (image, isDrawn) = (drawn, true)
+        case .pending(let standIn): (image, isDrawn) = (standIn, false)
+        case .source: return false
+        }
         flushMarker(c)
         let start = out.length, node = c.node.child("diagram")
         let attachment = DiagramAttachment(image, background: body.style.background ?? .textBackgroundColor)
         leaf(node, c, singleParagraph: false) { node in
             let text = NSMutableAttributedString(attachment: attachment)
-            text.addAttributes(node.attributes.merging([.link: attachment, .toolTip: "Click to enlarge"]) { $1 },
-                               range: NSRange(location: 0, length: text.length))
+            let link: Attributes = isDrawn ? [.link: attachment, .toolTip: "Click to enlarge"] : [:]
+            text.addAttributes(node.attributes.merging(link) { $1 }, range: NSRange(location: 0, length: text.length))
             self.out.append(text)
         }
         markCode(source.hasSuffix("\n") ? String(source.dropLast()) : source, in: node, from: start)

@@ -21,10 +21,12 @@ final class DiagramTests: XCTestCase {
     /// Unique per call, as drawn diagrams are cached for the whole process.
     private func source() -> String { "flowchart LR\na[\(UUID().uuidString)] --> b" }
     private func fence(_ source: String) -> String { "before\n\n```mermaid\n\(source)\n```\n\nafter" }
-    private var attachments: [DiagramAttachment] {
+    /// Drawn diagrams, which can be clicked; ones holding a place can't.
+    private var attachments: [DiagramAttachment] { shown(.link) }
+    private func shown(_ key: NSAttributedString.Key) -> [DiagramAttachment] {
         var found: [DiagramAttachment] = []
         let storage = view.textView.textStorage!
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+        storage.enumerateAttribute(key, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
             (value as? DiagramAttachment).map { found.append($0) }
         }
         return found
@@ -34,10 +36,12 @@ final class DiagramTests: XCTestCase {
         while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.02) }
     }
 
-    func testSourceShowsUntilTheDiagramIsDrawn() throws {
+    func testSourceNeverFlashesBeforeTheDiagram() throws {
         let source = source()
         view.load(fence(source), baseURL: nil)
-        XCTAssertTrue(view.textView.string.contains("flowchart LR"))
+        XCTAssertFalse(view.textView.string.contains("flowchart LR"))
+        XCTAssertEqual(shown(.attachment).count, 1, "a space holds its place")
+        XCTAssertEqual(attachments.count, 0)
         wait { !attachments.isEmpty }
         XCTAssertEqual(attachments.count, 1)
         XCTAssertFalse(view.textView.string.contains("flowchart"))
@@ -55,10 +59,26 @@ final class DiagramTests: XCTestCase {
     func testBadDiagramsStayAsSource() {
         for source in ["flowchart LR\na[unclosed", "nonsense \(UUID())", "flowchart TB\n" + String(repeating: "a --> b\n", count: 10_000)] {
             view.load(fence(source), baseURL: nil)
-            RunLoop.main.run(until: Date() + 0.6)
+            wait { view.textView.string.contains(source.prefix(12)) }
             XCTAssertEqual(attachments.count, 0)
             XCTAssertTrue(view.textView.string.contains(source.prefix(12)))
         }
+    }
+
+    func testEditedDiagramsKeepTheLastDrawingUntilRedrawn() throws {
+        view.load(fence(source()), baseURL: nil)
+        wait { !attachments.isEmpty }
+        let old = try XCTUnwrap(attachments.first?.image)
+        view.load(fence(source()), baseURL: nil)
+        XCTAssertTrue(shown(.attachment).first?.image === old)
+        wait { !attachments.isEmpty }
+        XCTAssertFalse(attachments.first?.image === old)
+
+        window.appearance = NSAppearance(named: .darkAqua)
+        XCTAssertFalse(view.textView.string.contains("flowchart"))
+        XCTAssertNotNil(shown(.attachment).first?.image)
+        wait { !attachments.isEmpty }
+        XCTAssertEqual(attachments.count, 1)
     }
 
     func testOtherCodeIsUntouched() {
