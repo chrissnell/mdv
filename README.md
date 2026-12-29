@@ -4,21 +4,29 @@ A simple and fast native Markdown viewer for macOS. It doesn't use WebKit or a b
 
 <img src="docs/screenshot.png" width="720" alt="mdv showing its own README">
 
+## Usage
+
 ```sh
-make install          # /Applications/mdv.app, /opt/homebrew/bin/mdv, default app for .md
+# Open a file
 mdv README.md
-git show HEAD:README.md | mdv
+
+# Open a file with a different theme
 mdv --theme github README.md
+
+# View Markdown piped from another command
+git show HEAD:README.md | mdv
 ```
 
-Needs an Apple silicon Mac with macOS 26 or later, and Xcode to build.
+## Install
 
-`make install APPDIR=~/Applications BINDIR=~/bin` installs elsewhere; `make test` runs the tests.
+```sh
+git clone https://github.com/chrissnell/mdv.git
+cd mdv
+make install
+```
 
-GitHub-flavoured Markdown: tables, task lists, footnotes, alerts, front matter, highlighted code,
-images and common inline HTML. Windows reload when the file changes on disk.
-
-Keys: `space`/`shift-space` page, `j`/`k` scroll, `g`/`G` top/bottom, `⌘F` find, `⌘+`/`⌘-`/`⌘0` zoom.
+This installs the app in `/Applications` and the `mdv` command in `/opt/homebrew/bin`, and makes mdv
+the default app for `.md` files.
 
 ## Themes
 
