@@ -2,8 +2,6 @@
 
 A simple and fast native Markdown viewer for macOS. It doesn't use WebKit or a browser.
 
-<img src="docs/screenshot.png" width="720" alt="mdv showing its own README">
-
 ## Usage
 
 ```sh
