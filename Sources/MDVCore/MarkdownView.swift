@@ -179,7 +179,8 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
     }
 
     private func show(_ doc: RenderedDocument) {
-        let top = topCharacter()
+        let top = topLine(), selection = textView.selectedRange()
+        let positions = PositionMap(from: textView.string, to: doc.text.string)
         anchors = doc.anchors
         let background = doc.body.background ?? .textBackgroundColor
         textView.backgroundColor = background
@@ -189,7 +190,10 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         textView.textStorage?.setAttributedString(NSAttributedString())
         textView.textStorage?.setAttributedString(doc.text)
         loadImages()        // first, as cached images affect where things sit
-        if top > 0 { scroll(toCharacter: top) }
+        let start = positions.map(selection.location)
+        let end = selection.length > 0 ? positions.map(NSMaxRange(selection)) : start
+        textView.setSelectedRange(NSRange(location: start, length: max(0, end - start)))
+        if let top { scroll(toCharacter: positions.map(top.character), margin: -top.offset) }
         scheduleButtons()
         onRender?(doc.body)
     }
@@ -279,11 +283,15 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
 
     // MARK: Scrolling
 
-    private func topCharacter() -> Int {
-        guard contentView.bounds.minY > 0, let layout = textView.layoutManager, let container = textView.textContainer else { return 0 }
+    /// The first line in view and how far it's scrolled past, or nil at the top of the document.
+    private func topLine() -> (character: Int, offset: CGFloat)? {
+        guard contentView.bounds.minY > 0, let layout = textView.layoutManager, let container = textView.textContainer,
+              layout.numberOfGlyphs > 0 else { return nil }
         let origin = textView.textContainerOrigin
         let point = NSPoint(x: 0, y: contentView.bounds.minY - origin.y)
-        return layout.characterIndexForGlyph(at: layout.glyphIndex(for: point, in: container))
+        let glyph = layout.glyphIndex(for: point, in: container)
+        let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        return (layout.characterIndexForGlyph(at: glyph), min(line.height, point.y - line.minY))
     }
 
     private func scroll(toCharacter index: Int, margin: CGFloat = 0) {

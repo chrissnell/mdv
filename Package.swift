@@ -17,6 +17,7 @@ let package = Package(
         // Links no AppKit, so the command itself starts instantly.
         .executableTarget(name: "mdv"),
         .testTarget(name: "MDVCoreTests", dependencies: ["MDVCore"]),
+        .testTarget(name: "MDVAppTests", dependencies: ["mdv-app"]),
     ],
     swiftLanguageModes: [.v5]
 )

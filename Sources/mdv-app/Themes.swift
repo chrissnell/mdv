@@ -28,10 +28,26 @@ enum Themes {
 
     /// `@import "other.css";` pulls in another theme by name, ahead of this one's own rules.
     static func css(_ name: String, importedBy parents: Set<String> = []) -> String {
-        guard !parents.contains(name), let source = url(name).flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) else { return "" }
-        let imports = importRule.matches(in: source, range: NSRange(source.startIndex..., in: source))
+        guard !parents.contains(name), let source = source(name) else { return "" }
+        return (imports(in: source).map { css($0, importedBy: parents.union([name])) } + [source]).joined(separator: "\n")
+    }
+
+    /// Every file a theme draws on: its own and any it imports.
+    static func files(_ name: String) -> Set<URL> {
+        var files: Set<URL> = [], names = [name]
+        while let next = names.popLast() {
+            guard let file = url(next), files.insert(file).inserted else { continue }
+            names += source(next).map(imports) ?? []
+        }
+        return files
+    }
+
+    private static func source(_ name: String) -> String? {
+        url(name).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+    private static func imports(in source: String) -> [String] {
+        importRule.matches(in: source, range: NSRange(source.startIndex..., in: source))
             .compactMap { Range($0.range(at: 1), in: source).map { String(source[$0]) } }
-        return (imports.map { css($0, importedBy: parents.union([name])) } + [source]).joined(separator: "\n")
     }
     private static let importRule = try! NSRegularExpression(pattern: #"^\s*@import\s+["']([^"'/]+)\.css["']\s*;"#, options: .anchorsMatchLines)
 }
