@@ -14,6 +14,9 @@ mdv README.md
 git show HEAD:README.md | mdv
 ```
 
+Images from the web aren't fetched until you click them, since loading one tells its server you opened the
+document. To always load them, turn on View → Always Load Remote Images.
+
 ## Install
 
 ```sh
@@ -48,7 +51,7 @@ This is a subset of CSS, not a browser:
 
 - **Selectors:** elements, `.class`, descendants, `tr:nth-child(even)`. `>` is treated as a descendant.
 - **Elements:** `body h1`–`h6 p a strong em del code pre kbd mark sub sup ul ol li blockquote table tr th td hr`,
-  plus `marker`, `checkbox` (`.checked`), `copy` (the copy button), `footnote` and `summary`.
+  plus `marker`, `checkbox` (`.checked`), `copy` (the copy button), `placeholder` (an image not yet loaded), `footnote` and `summary`.
 - **Classes:** alerts `.note .tip .important .warning .caution`; code `.keyword .string .comment .number .type
   .function .property .inserted .deleted`; `.frontmatter`.
 - **Properties:** `color background font-family font-size font-weight font-style line-height letter-spacing

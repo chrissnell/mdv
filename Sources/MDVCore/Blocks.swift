@@ -75,11 +75,19 @@ final class CellBlock: NSTextTableBlock {
 
 /// An image that shrinks to fit its column.
 final class ImageAttachment: NSTextAttachment {
+    /// Why a grey box stands in for the image.
+    enum Placeholder { case blocked, loading, failed }
+
     let url: URL
     let width: CGFloat?
+    let style: Style                // of the placeholder
+    var location = 0                // in the text, once shown
+    var placeholder: Placeholder? {
+        didSet { if (placeholder == nil) != (oldValue == nil) { image = placeholder == nil ? Self.blank : box() } }
+    }
 
-    init(url: URL, width: CGFloat?) {
-        self.url = url; self.width = width
+    init(url: URL, width: CGFloat?, style: Style) {
+        self.url = url; self.width = width; self.style = style
         super.init(data: nil, ofType: nil)
         image = Self.blank
     }
@@ -87,9 +95,15 @@ final class ImageAttachment: NSTextAttachment {
 
     private static let blank = NSImage(size: NSSize(width: 1, height: 1))
 
+    private func box() -> NSImage {
+        let size = NSSize(width: min(400, max(150, width ?? 0)), height: 40)
+        return NSImage(size: size, flipped: true) { [style] rect in drawBox(style, in: rect); return true }
+    }
+
     override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment line: NSRect,
                                    glyphPosition: NSPoint, characterIndex: Int) -> NSRect {
         guard let size = image?.size, size.width > 0 else { return .zero }
+        if placeholder != nil { return NSRect(x: 0, y: 0, width: min(size.width, max(1, line.width)), height: size.height) }
         let w = min(width ?? size.width, max(1, line.width))
         return NSRect(x: 0, y: 0, width: w, height: size.height * w / size.width)
     }

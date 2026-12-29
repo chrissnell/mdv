@@ -32,7 +32,7 @@ public final class MarkdownTextView: NSTextView {
     // The text view would otherwise put its I-beam back over the button.
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if subviews.contains(where: { $0 is CopyButton && !$0.isHidden && $0.frame.contains(point) }) {
+        if subviews.contains(where: { $0 is NSButton && !$0.isHidden && $0.frame.contains(point) }) {
             NSCursor.pointingHand.set()
         } else {
             super.mouseMoved(with: event)
@@ -65,6 +65,10 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
     public let textView: MarkdownTextView
     public var css = "" { didSet { if css != oldValue { render() } } }
     public var scale: CGFloat = 1 { didSet { if scale != oldValue { render() } } }
+    /// When off, images from the web show as a box with a button to load each one.
+    public var loadsRemoteImages = false {
+        didSet { if loadsRemoteImages, !oldValue { failedImages = []; loadImages() } }
+    }
     public var openLink: ((URL) -> Void)?
     public var onRender: ((Style) -> Void)?
     public var onFirstDraw: (() -> Void)? {
@@ -115,9 +119,9 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         contentView.postsBoundsChangedNotifications = true
         textView.postsFrameChangedNotifications = true
         for (name, view) in [(NSView.boundsDidChangeNotification, contentView), (NSView.frameDidChangeNotification, textView)] as [(Notification.Name, NSView)] {
-            NotificationCenter.default.addObserver(self, selector: #selector(updateCopyButtons), name: name, object: view)
+            NotificationCenter.default.addObserver(self, selector: #selector(updateButtons), name: name, object: view)
         }
-        layout.onLayout = { [weak self] in self?.scheduleCopyButtons() }
+        layout.onLayout = { [weak self] in self?.scheduleButtons() }
     }
     required init?(coder: NSCoder) { nil }
 
@@ -184,30 +188,31 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         // Replacing text in place takes AppKit quadratic time in the number of attribute runs. Emptying it first doesn't.
         textView.textStorage?.setAttributedString(NSAttributedString())
         textView.textStorage?.setAttributedString(doc.text)
+        loadImages()        // first, as cached images affect where things sit
         if top > 0 { scroll(toCharacter: top) }
-        loadImages()
-        scheduleCopyButtons()
+        scheduleButtons()
         onRender?(doc.body)
     }
 
-    // MARK: Copy buttons
+    // MARK: Buttons
 
     private var copyButtons: [CopyButton] = []
-    private var copyButtonsScheduled = false
-    private var showsCopyButtons = true
+    private var imageButtons: [ImageButton] = []
+    private var buttonsScheduled = false
+    private var showsButtons = true
 
-    private func scheduleCopyButtons() {
-        guard !copyButtonsScheduled else { return }
-        copyButtonsScheduled = true
+    private func scheduleButtons() {
+        guard !buttonsScheduled else { return }
+        buttonsScheduled = true
         DispatchQueue.main.async { [weak self] in
-            self?.copyButtonsScheduled = false
-            self?.updateCopyButtons()
+            self?.buttonsScheduled = false
+            self?.updateButtons()
         }
     }
 
-    /// Places a button on each code block in view, reusing them as blocks scroll past.
-    @objc private func updateCopyButtons() {
-        guard showsCopyButtons, let storage = textView.textStorage, let layout = textView.layoutManager,
+    /// Places a button on each code block and image placeholder in view, reusing them as they scroll past.
+    @objc private func updateButtons() {
+        guard showsButtons, let storage = textView.textStorage, let layout = textView.layoutManager,
               let container = textView.textContainer else { return }
         let origin = textView.textContainerOrigin
         let visible = contentView.bounds.offsetBy(dx: -origin.x, dy: -origin.y)
@@ -239,6 +244,34 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
             }()
             button.show(code)
             button.setFrameOrigin(point)
+            button.isHidden = false
+        }
+        spare.forEach { $0.isHidden = true }
+
+        updateImageButtons(in: characters, storage, layout, origin)
+    }
+
+    private func updateImageButtons(in characters: NSRange, _ storage: NSTextStorage, _ layout: NSLayoutManager, _ origin: NSPoint) {
+        var placed: [(ImageAttachment, NSRect)] = []
+        storage.enumerateAttribute(.attachment, in: characters) { value, range, _ in
+            guard let attachment = value as? ImageAttachment, attachment.placeholder != nil else { return }
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let baseline = layout.location(forGlyphAt: glyph), size = layout.attachmentSize(forGlyphAt: glyph)
+            guard size.width > 0, size.height > 0 else { return }
+            placed.append((attachment, NSRect(x: origin.x + line.minX + baseline.x, y: origin.y + line.minY + baseline.y - size.height,
+                                              width: size.width, height: size.height)))
+        }
+        var spare = imageButtons.filter { button in !placed.contains { $0.0 === button.attachment } }
+        for (attachment, frame) in placed {
+            let button = imageButtons.first { $0.attachment === attachment } ?? spare.popLast() ?? {
+                let new = ImageButton { [weak self] in self?.loadImage($0) }
+                imageButtons.append(new)
+                textView.addSubview(new)
+                return new
+            }()
+            button.show(attachment)
+            button.frame = frame
             button.isHidden = false
         }
         spare.forEach { $0.isHidden = true }
@@ -280,34 +313,85 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
 
     // MARK: Images
 
+    private var approvedImages: Set<URL> = []       // remote ones the reader asked for
+    private var failedImages: Set<String> = []      // remote ones not to retry on every render
+    private var waitingImages: [String: [ImageAttachment]] = [:]
+
     private func loadImages() {
         guard let storage = textView.textStorage else { return }
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let attachment = value as? ImageAttachment else { return }
-            let url = attachment.url
-            var key = url.absoluteString
-            if url.isFileURL, let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date {
-                key += "@\(date.timeIntervalSince1970)"
-            }
-            if let cached = Self.images.object(forKey: key as NSString) { return attachment.image = cached }
-            ImageLoader.load(url) { [weak self] image in
-                guard let image else { return }
+            attachment.location = range.location
+            load(attachment)
+        }
+    }
+
+    /// Loads a remote image the reader clicked, wherever it appears in the document.
+    private func loadImage(_ clicked: ImageAttachment) {
+        approvedImages.insert(clicked.url)
+        failedImages.remove(Self.cacheKey(clicked.url))
+        loadImages()
+    }
+
+    private static func cacheKey(_ url: URL) -> String {
+        guard url.isFileURL, let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else {
+            return url.absoluteString
+        }
+        return "\(url.absoluteString)@\(date.timeIntervalSince1970)"
+    }
+
+    private func load(_ attachment: ImageAttachment) {
+        let url = attachment.url, key = Self.cacheKey(url)
+        if let cached = Self.images.object(forKey: key as NSString) {
+            if attachment.image !== cached { show(cached, in: attachment) }
+            return
+        }
+        if !url.isFileURL {
+            guard loadsRemoteImages || approvedImages.contains(url) else { return show(.blocked, in: attachment) }
+            guard !failedImages.contains(key) else { return show(.failed, in: attachment) }
+            if attachment.placeholder != nil || approvedImages.contains(url) { show(.loading, in: attachment) }
+        }
+        if let waiting = waitingImages[key] {
+            if !waiting.contains(where: { $0 === attachment }) { waitingImages[key]?.append(attachment) }
+            return
+        }
+        waitingImages[key] = [attachment]
+        ImageLoader.load(url) { [weak self] image in
+            if let image {
                 let cost = image.representations.map { $0.pixelsWide * $0.pixelsHigh * 4 }.max() ?? 0
                 Self.images.setObject(image, forKey: key as NSString, cost: cost)
-                attachment.image = image
-                self?.refresh(attachment)
+            }
+            guard let self else { return }
+            let waiting = self.waitingImages.removeValue(forKey: key) ?? []
+            if image == nil, !url.isFileURL { self.failedImages.insert(key) }
+            for attachment in waiting {
+                if let image { self.show(image, in: attachment) }
+                else if !url.isFileURL { self.show(.failed, in: attachment) }
             }
         }
     }
 
+    private func show(_ image: NSImage, in attachment: ImageAttachment) {
+        attachment.placeholder = nil
+        attachment.image = image
+        refresh(attachment)
+    }
+
+    private func show(_ placeholder: ImageAttachment.Placeholder, in attachment: ImageAttachment) {
+        guard attachment.placeholder != placeholder else { return }
+        let resized = attachment.placeholder == nil
+        attachment.placeholder = placeholder
+        if resized { refresh(attachment) }
+        scheduleButtons()
+    }
+
     private func refresh(_ attachment: ImageAttachment) {
-        guard let storage = textView.textStorage, let layout = textView.layoutManager else { return }
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
-            guard value as? ImageAttachment === attachment else { return }
-            layout.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
-            layout.invalidateDisplay(forCharacterRange: range)
-            stop.pointee = true
-        }
+        guard let storage = textView.textStorage, let layout = textView.layoutManager, attachment.location < storage.length,
+              storage.attribute(.attachment, at: attachment.location, effectiveRange: nil) as? ImageAttachment === attachment else { return }
+        let range = NSRange(location: attachment.location, length: 1)
+        layout.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+        layout.invalidateDisplay(forCharacterRange: range)
+        scheduleButtons()
     }
 
     // MARK: Printing
@@ -319,7 +403,7 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         info.isVerticallyCentered = false
         let width = info.paperSize.width - info.leftMargin - info.rightMargin
         let page = MarkdownView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
-        page.showsCopyButtons = false
+        page.showsButtons = false
         page.appearance = NSAppearance(named: .aqua)
         page.css = css + "\nbody { padding: 0; max-width: none; font-size: 11px; background: #fff; }"
         page.show(Renderer.render(markdown ?? "", sheet: Stylesheet([baseCSS, page.css], dark: false), baseURL: baseURL))
