@@ -48,6 +48,7 @@ enum MainMenu {
 
         let view = menu("View")
         menu("Theme", in: view).delegate = delegate
+        add(view, "Always Load Remote Images", #selector(AppDelegate.toggleRemoteImages))
         view.addItem(.separator())
         add(view, "Actual Size", #selector(AppDelegate.zoomReset), "0")
         add(view, "Zoom In", #selector(AppDelegate.zoomIn), "=")

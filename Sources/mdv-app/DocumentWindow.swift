@@ -9,7 +9,7 @@ final class DocumentWindow: NSWindowController, NSWindowDelegate {
 
     private static var cascade = NSPoint.zero
 
-    init(url: URL, css: String, scale: CGFloat) throws {
+    init(url: URL, css: String, scale: CGFloat, loadsRemoteImages: Bool) throws {
         self.url = url
         let markdown = try Self.read(url)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 900),
@@ -31,6 +31,7 @@ final class DocumentWindow: NSWindowController, NSWindowDelegate {
         view.onRender = { [weak window] body in window?.backgroundColor = body.background ?? .textBackgroundColor }
         view.css = css
         view.scale = scale
+        view.loadsRemoteImages = loadsRemoteImages
         window.contentView = view
         view.load(markdown, baseURL: url)
         window.makeFirstResponder(view.textView)

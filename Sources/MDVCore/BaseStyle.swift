@@ -45,6 +45,7 @@ kbd { font-family: ui-monospace; font-size: 0.85em; color: var(--muted); }
 pre { background: var(--surface); padding: 14px 16px; margin: 0.4em 0 1.2em; border-radius: 9px; line-height: 1.5; font-size: 0.87em; }
 pre code { background: none; padding: 0; font-size: 1em; }
 copy { color: var(--muted); }
+placeholder { color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .frontmatter { color: var(--muted); margin: 0 0 2em; }
 
 .keyword { color: var(--keyword); }

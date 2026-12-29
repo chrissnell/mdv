@@ -7,7 +7,13 @@ enum ImageLoader {
     private static let maxPixels = 250_000_000.0
     private static let maxSide = 4096       // larger bitmaps are scaled down before display
     private static let queue = DispatchQueue(label: "dev.mdv.images", qos: .userInitiated, attributes: .concurrent)
-    private static let session = URLSession(configuration: .default)
+    /// Nothing is kept between launches, so a server can't recognise a reader by cookies or cached files.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration)
+    }()
 
     /// Calls back on the main queue, with nil if the image can't be used.
     static func load(_ url: URL, limit: Int = maxBytes, _ done: @escaping (NSImage?) -> Void) {

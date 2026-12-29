@@ -2,7 +2,7 @@ import AppKit
 import MDVCore
 import UniformTypeIdentifiers
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var windows: [DocumentWindow] = []
     private var themeWatcher: FileWatcher?
     private var themeName = Themes.current
@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         do {
-            let document = try DocumentWindow(url: url, css: css, scale: scale)
+            let document = try DocumentWindow(url: url, css: css, scale: scale, loadsRemoteImages: loadsRemoteImages)
             document.view.openLink = { [weak self] in self?.follow($0) }
             document.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
             if ProcessInfo.processInfo.environment["MDV_TIMING"] != nil {
@@ -123,6 +123,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         scale = min(3, max(0.5, value))
         UserDefaults.standard.set(Double(scale), forKey: "scale")
         windows.forEach { $0.view.scale = scale }
+    }
+
+    // MARK: Remote images
+
+    private var loadsRemoteImages: Bool { UserDefaults.standard.bool(forKey: "loadRemoteImages") }
+
+    @objc func toggleRemoteImages(_ sender: Any?) {
+        UserDefaults.standard.set(!loadsRemoteImages, forKey: "loadRemoteImages")
+        windows.forEach { $0.view.loadsRemoteImages = loadsRemoteImages }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleRemoteImages) { item.state = loadsRemoteImages ? .on : .off }
+        return true
     }
 
     // MARK: Dynamic menus

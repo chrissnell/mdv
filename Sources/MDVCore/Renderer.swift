@@ -500,7 +500,7 @@ public final class Renderer {
         guard let url = Self.resolve(src, baseURL), ["file", "http", "https"].contains(url.scheme ?? "") else {
             return append(alt, node, extra)
         }
-        let attachment = ImageAttachment(url: url, width: width.map { $0 * node.sheet.scale })
+        let attachment = ImageAttachment(url: url, width: width.map { $0 * node.sheet.scale }, style: body.child("placeholder").style)
         let text = NSMutableAttributedString(attachment: attachment)
         var attributes = node.attributes.merging(extra) { $1 }
         if !alt.isEmpty, attributes[.toolTip] == nil { attributes[.toolTip] = alt }
