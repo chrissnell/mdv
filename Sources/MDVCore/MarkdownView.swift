@@ -129,6 +129,7 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
 
     public func load(_ markdown: String, baseURL: URL?) {
         guard markdown != self.markdown || baseURL != self.baseURL else { return }
+        if baseURL != self.baseURL { lastDrawn = [] }
         self.markdown = markdown
         self.baseURL = baseURL
         render()
@@ -146,7 +147,7 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         generation += 1
         renderedDark = isDark
         let sheet = Stylesheet([baseCSS, css], dark: isDark, scale: scale), baseURL = baseURL
-        let drawing = { [diagrams] in diagrams[$0] ?? Self.drawings.object(forKey: DiagramKey($0)) }
+        let drawing = drawing()
         guard markdown.utf8.count > Self.largeFile else {
             isPartial = false
             return show(Renderer.render(markdown, sheet: sheet, baseURL: baseURL, drawing: drawing))
@@ -423,6 +424,7 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
     private static let maxDiagrams = 100, maxDiagramPixels = 100_000_000
 
     private var diagrams: [Diagram: NSImage] = [:]      // the ones in this document
+    private var lastDrawn: [(diagram: Diagram, image: NSImage)?] = []     // by position, to stand in for edited ones
     private var failedDiagrams: Set<Diagram> = []
     private var waitingDiagrams: Set<Diagram> = []
     private var wantedDiagrams: Set<Diagram> = []
@@ -430,12 +432,27 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
 
     private static func pixels(_ image: NSImage) -> Int { image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0 }
 
+    /// Decides what each diagram shows as. Used off the main thread, so works from a snapshot.
+    private func drawing() -> (Diagram, Int) -> Drawing {
+        { [diagrams, failedDiagrams, lastDrawn] diagram, index in
+            if let image = diagrams[diagram] ?? Self.drawings.object(forKey: DiagramKey(diagram)) { return .image(image) }
+            guard index < Self.maxDiagrams, !failedDiagrams.contains(diagram) else { return .source }
+            guard index < lastDrawn.count, let last = lastDrawn[index] else { return .pending(Drawing.blank()) }
+            // In another theme's colours it would clash, but its size still keeps the page from jumping.
+            return .pending(last.diagram.theme == diagram.theme ? last.image : Drawing.blank(last.image.size))
+        }
+    }
+
     private func drawDiagrams(_ all: [Diagram]) {
         guard showsButtons else { return }      // printing draws its own
         wantedDiagrams = Set(all.prefix(Self.maxDiagrams))
         failedDiagrams.formIntersection(wantedDiagrams)
         for diagram in wantedDiagrams where diagrams[diagram] == nil { diagrams[diagram] = Self.drawings.object(forKey: DiagramKey(diagram)) }
         diagrams = diagrams.filter { wantedDiagrams.contains($0.key) }
+        lastDrawn = all.prefix(Self.maxDiagrams).enumerated().map { index, diagram in
+            if let image = diagrams[diagram] { return (diagram, image) }
+            return index < lastDrawn.count ? lastDrawn[index] : nil
+        }
         for diagram in all where wantedDiagrams.contains(diagram) && diagrams[diagram] == nil
             && !failedDiagrams.contains(diagram) && waitingDiagrams.insert(diagram).inserted {
             DiagramLoader.load(diagram, wanted: { [weak self] in self?.canDraw(diagram) ?? false }) { [weak self] image in
@@ -454,11 +471,13 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
             Self.drawings.setObject(image, forKey: DiagramKey(diagram), cost: Self.pixels(image) * 4)
             guard wantedDiagrams.contains(diagram) else { return }
             diagrams[diagram] = image
-        } else if wantedDiagrams.contains(diagram) {
+        } else {
+            guard wantedDiagrams.contains(diagram) else { return }
             failedDiagrams.insert(diagram)
         }
-        // Rendering again puts the images in place. Do it once for diagrams that finish close together.
-        guard image != nil, diagramRender == nil else { return }
+        // Rendering again puts the images, or the source of failures, in place.
+        // Do it once for diagrams that finish close together.
+        guard diagramRender == nil else { return }
         let item = DispatchWorkItem { [weak self] in self?.diagramRender = nil; self?.render() }
         diagramRender = item
         DispatchQueue.main.asyncAfter(deadline: .now() + (waitingDiagrams.isEmpty ? 0 : 0.15), execute: item)
@@ -491,7 +510,7 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         let sheet = Stylesheet([baseCSS, page.css], dark: false)
         var document = Renderer.render(markdown ?? "", sheet: sheet, baseURL: baseURL)
         let drawings = drawings(for: document)
-        if !drawings.isEmpty { document = Renderer.render(markdown ?? "", sheet: sheet, baseURL: baseURL) { drawings[$0] } }
+        if !drawings.isEmpty { document = Renderer.render(markdown ?? "", sheet: sheet, baseURL: baseURL) { diagram, _ in drawings[diagram].map { .image($0) } ?? .source } }
         page.show(document)
         page.textView.drawsBackground = false
         let view = page.textView
