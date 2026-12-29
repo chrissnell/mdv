@@ -17,13 +17,16 @@ git show HEAD:README.md | mdv
 ## Install
 
 ```sh
+brew install --cask chrissnell/tap/mdv
+```
+
+Or build it from source, which also makes mdv the default app for `.md` files:
+
+```sh
 git clone https://github.com/chrissnell/mdv.git
 cd mdv
 make install
 ```
-
-This installs the app in `/Applications` and the `mdv` command in `/opt/homebrew/bin`, and makes mdv
-the default app for `.md` files.
 
 ## Themes
 
