@@ -203,4 +203,11 @@ final class RendererTests: XCTestCase {
         XCTAssertTrue(buttons.contains { !$0.isHidden && view.documentVisibleRect.intersects($0.frame) })
         XCTAssertTrue(view.printOperation().view?.subviews.contains { $0 is CopyButton } == false)
     }
+
+    /// Apps built for macOS 26 don't paint a button that overrides `draw`. The test runner isn't
+    /// one, so it can't reproduce that on screen; check for the override itself.
+    func testCopyButtonLeavesDrawingToAppKit() {
+        let draw = #selector(NSView.draw(_:))
+        XCTAssertEqual(class_getMethodImplementation(CopyButton.self, draw), class_getMethodImplementation(NSButton.self, draw))
+    }
 }
