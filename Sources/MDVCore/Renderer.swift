@@ -6,6 +6,8 @@ public struct RenderedDocument {
     public let text: NSAttributedString
     public let anchors: [String: Int]
     public let body: Style
+    /// Every diagram in the document, drawn or not.
+    let diagrams: [Diagram]
 }
 
 /// Walks the cmark tree once, emitting an attributed string.
@@ -31,19 +33,25 @@ public final class Renderer {
     private var endsWithBox = false         // the last block emitted draws its own box
     private var marker: (text: NSAttributedString, x: CGFloat)?
     private var footnotes = 0
+    private var diagrams: [Diagram] = []
+    private let drawing: (Diagram) -> NSImage?
+    private lazy var diagramTheme = Diagram.theme(for: body.style, link: body.child("a").style.color)
     private var depth = 0
     /// Recursion stops here; anything nested deeper is shown as plain text.
     private static let maxDepth = 100
 
     private static let registerExtensions: Void = cmark_gfm_core_extensions_ensure_registered()
 
-    public static func render(_ markdown: String, sheet: Stylesheet, baseURL: URL?) -> RenderedDocument {
-        let r = Renderer(sheet: sheet, baseURL: baseURL)
+    /// Diagrams that `drawing` has no image for show as their source.
+    public static func render(_ markdown: String, sheet: Stylesheet, baseURL: URL?,
+                              drawing: @escaping (Diagram) -> NSImage? = { _ in nil }) -> RenderedDocument {
+        let r = Renderer(sheet: sheet, baseURL: baseURL, drawing: drawing)
         r.run(markdown)
-        return RenderedDocument(text: r.out, anchors: r.anchors, body: r.body.style)
+        return RenderedDocument(text: r.out, anchors: r.anchors, body: r.body.style, diagrams: r.diagrams)
     }
 
-    private init(sheet: Stylesheet, baseURL: URL?) {
+    private init(sheet: Stylesheet, baseURL: URL?, drawing: @escaping (Diagram) -> NSImage?) {
+        self.drawing = drawing
         body = .body(sheet)
         self.baseURL = baseURL
     }
@@ -136,6 +144,7 @@ public final class Renderer {
         case "code_block":
             let info = cmark_node_get_fence_info(node).map { String(cString: $0) } ?? ""
             let language = info.split { " ,{:".contains($0) }.first.map(String.init) ?? ""
+            if language.lowercased() == "mermaid", diagram(literal(node), c) { break }
             codeBlock(literal(node), language: language, cls: nil, c)
         case "block_quote":
             container(quoteNode(node, c), c) { self.blocks(of: node, $0) }
@@ -265,7 +274,29 @@ public final class Renderer {
                 self.out.addAttributes(t.attributes, range: NSRange(location: start + token.range.location, length: token.range.length))
             }
         }
-        let pre = c.node.child("pre", cls)
+        markCode(code, in: c.node.child("pre", cls), from: blockStart)
+    }
+
+    /// Returns false if the diagram isn't drawn yet, or can't be.
+    private func diagram(_ source: String, _ c: Context) -> Bool {
+        let diagram = Diagram(source: source, theme: diagramTheme)
+        diagrams.append(diagram)
+        guard let image = drawing(diagram) else { return false }
+        flushMarker(c)
+        let start = out.length, node = c.node.child("diagram")
+        let attachment = DiagramAttachment(image, background: body.style.background ?? .textBackgroundColor)
+        leaf(node, c, singleParagraph: false) { node in
+            let text = NSMutableAttributedString(attachment: attachment)
+            text.addAttributes(node.attributes.merging([.link: attachment, .toolTip: "Click to enlarge"]) { $1 },
+                               range: NSRange(location: 0, length: text.length))
+            self.out.append(text)
+        }
+        markCode(source.hasSuffix("\n") ? String(source.dropLast()) : source, in: node, from: start)
+        return true
+    }
+
+    /// Gives the block its copy button.
+    private func markCode(_ code: String, in pre: StyleNode, from blockStart: Int) {
         let style = out.attribute(.paragraphStyle, at: blockStart, effectiveRange: nil) as? NSParagraphStyle
         if pre.style.isBox, let block = style?.textBlocks.last {
             let info = CodeBlock(code: code, block: block, color: pre.child("copy").style.color,

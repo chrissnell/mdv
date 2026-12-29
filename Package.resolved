@@ -1,5 +1,14 @@
 {
+  "originHash" : "89f2e96b6b9594dd25f706d712c86f902024677516830a7557a91bf433221fad",
   "pins" : [
+    {
+      "identity" : "mermaid-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/chrissnell/mermaid-swift.git",
+      "state" : {
+        "revision" : "438c77b8699ca01421362d615093a59dd23f5c28"
+      }
+    },
     {
       "identity" : "swift-cmark",
       "kind" : "remoteSourceControl",
@@ -10,5 +19,5 @@
       }
     }
   ],
-  "version" : 2
+  "version" : 3
 }

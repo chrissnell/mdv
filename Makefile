@@ -17,12 +17,13 @@ app: build/mdv.icns
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources/bin
 	bin=$$(swift build -c release --show-bin-path) && \
-	cp $$bin/mdv-app $(APP)/Contents/MacOS/ && \
+	cp $$bin/mdv-app $$bin/mdv-mermaid $(APP)/Contents/MacOS/ && \
 	cp $$bin/mdv $(APP)/Contents/Resources/bin/
 	cp -R Resources/themes build/mdv.icns $(APP)/Contents/Resources/
 	cp Resources/Info.plist $(APP)/Contents/
-	strip -x $(APP)/Contents/MacOS/mdv-app $(APP)/Contents/Resources/bin/mdv
+	strip -x $(APP)/Contents/MacOS/mdv-app $(APP)/Contents/MacOS/mdv-mermaid $(APP)/Contents/Resources/bin/mdv
 	codesign --force --sign "$(SIGN)" $(SIGNOPTS) --identifier dev.mdv.cli $(APP)/Contents/Resources/bin/mdv
+	codesign --force --sign "$(SIGN)" $(SIGNOPTS) --identifier dev.mdv.mermaid $(APP)/Contents/MacOS/mdv-mermaid
 	codesign --force --sign "$(SIGN)" $(SIGNOPTS) $(APP)
 
 # Signed for distribution.

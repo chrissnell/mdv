@@ -18,6 +18,9 @@ mdv <(git show HEAD:README.md)
 Images from the web aren't fetched until you click them, since loading one tells its server you opened the
 document. To always load them, turn on View → Always Load Remote Images.
 
+Mermaid diagrams are drawn in the theme's colours. Click one to enlarge it. They're drawn offline by a separate,
+sandboxed process, and any that can't be drawn show as code.
+
 ## Install
 
 ```sh
@@ -52,7 +55,7 @@ This is a subset of CSS, not a browser:
 
 - **Selectors:** elements, `.class`, descendants, `tr:nth-child(even)`. `>` is treated as a descendant.
 - **Elements:** `body h1`–`h6 p a strong em del code pre kbd mark sub sup ul ol li blockquote table tr th td hr`,
-  plus `marker`, `checkbox` (`.checked`), `copy` (the copy button), `placeholder` (an image not yet loaded), `footnote` and `summary`.
+  plus `marker`, `checkbox` (`.checked`), `copy` (the copy button), `placeholder` (an image not yet loaded), `diagram`, `footnote` and `summary`.
 - **Classes:** alerts `.note .tip .important .warning .caution`; code `.keyword .string .comment .number .type
   .function .property .inserted .deleted`; `.frontmatter`.
 - **Properties:** `color background font-family font-size font-weight font-style line-height letter-spacing
@@ -62,4 +65,5 @@ This is a subset of CSS, not a browser:
 
 ## License
 
-[MIT](LICENSE). Markdown parsing by [swift-cmark](https://github.com/swiftlang/swift-cmark), under its own licence.
+[MIT](LICENSE). Markdown parsing by [swift-cmark](https://github.com/swiftlang/swift-cmark)
+and diagrams by [mermaid-swift](https://github.com/chrissnell/mermaid-swift), under their own licences.
