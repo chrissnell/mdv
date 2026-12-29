@@ -76,7 +76,11 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
     private var baseURL: URL?
     private var anchors: [String: Int] = [:]
     private var renderedDark: Bool?
-    private static let images = NSCache<NSString, NSImage>()
+    private static let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 256 << 20
+        return cache
+    }()
 
     public override init(frame: NSRect) {
         // TextKit 1: its text blocks and tables have no TextKit 2 equivalent.
@@ -147,8 +151,9 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
             show(Renderer.render(Self.preview(of: markdown), sheet: sheet, baseURL: baseURL))
         }
         let current = generation
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let doc = Renderer.render(markdown, sheet: sheet, baseURL: baseURL)
+        // The renderer recurses, and a dispatch queue's 512 KB stack is too small for deeply nested documents.
+        let thread = Thread { [weak self] in
+            let doc = autoreleasepool { Renderer.render(markdown, sheet: sheet, baseURL: baseURL) }
             DispatchQueue.main.async {
                 guard let self, self.generation == current else { return }
                 self.isPartial = false
@@ -156,6 +161,9 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
                 if let anchor = self.pendingAnchor { self.pendingAnchor = nil; self.scroll(toAnchor: anchor) }
             }
         }
+        thread.stackSize = 16 << 20
+        thread.qualityOfService = .userInitiated
+        thread.start()
     }
 
     /// The first few screens, cut at a paragraph break.
@@ -173,6 +181,8 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         textView.backgroundColor = background
         backgroundColor = background
         textView.column = doc.body
+        // Replacing text in place takes AppKit quadratic time in the number of attribute runs. Emptying it first doesn't.
+        textView.textStorage?.setAttributedString(NSAttributedString())
         textView.textStorage?.setAttributedString(doc.text)
         if top > 0 { scroll(toCharacter: top) }
         loadImages()
@@ -280,14 +290,13 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
                 key += "@\(date.timeIntervalSince1970)"
             }
             if let cached = Self.images.object(forKey: key as NSString) { return attachment.image = cached }
-            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-                guard let data, let image = NSImage(data: data), image.isValid else { return }
-                DispatchQueue.main.async {
-                    Self.images.setObject(image, forKey: key as NSString)
-                    attachment.image = image
-                    self?.refresh(attachment)
-                }
-            }.resume()
+            ImageLoader.load(url) { [weak self] image in
+                guard let image else { return }
+                let cost = image.representations.map { $0.pixelsWide * $0.pixelsHigh * 4 }.max() ?? 0
+                Self.images.setObject(image, forKey: key as NSString, cost: cost)
+                attachment.image = image
+                self?.refresh(attachment)
+            }
         }
     }
 
