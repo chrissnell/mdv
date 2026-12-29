@@ -11,7 +11,7 @@ git show HEAD:README.md | mdv
 mdv --theme github README.md
 ```
 
-Needs macOS 13 or later, and Xcode to build.
+Needs an Apple silicon Mac with macOS 26 or later, and Xcode to build.
 
 `make install APPDIR=~/Applications BINDIR=~/bin` installs elsewhere; `make test` runs the tests.
 

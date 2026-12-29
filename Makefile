@@ -3,7 +3,6 @@ APPDIR   ?= /Applications
 BINDIR   ?= /opt/homebrew/bin
 
 # `make release` overrides these; a plain build is ad-hoc signed for this Mac only.
-ARCHS    ?=
 SIGN     ?= -
 SIGNOPTS ?=
 VERSION  := $(shell /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)
@@ -14,10 +13,10 @@ PROFILE  ?= mdv
 .PHONY: app signed release install uninstall test clean
 
 app: build/mdv.icns
-	swift build -c release $(ARCHS)
+	swift build -c release
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources/bin
-	bin=$$(swift build -c release $(ARCHS) --show-bin-path) && \
+	bin=$$(swift build -c release --show-bin-path) && \
 	cp $$bin/mdv-app $(APP)/Contents/MacOS/ && \
 	cp $$bin/mdv $(APP)/Contents/Resources/bin/
 	cp -R Resources/themes build/mdv.icns $(APP)/Contents/Resources/
@@ -26,10 +25,9 @@ app: build/mdv.icns
 	codesign --force --sign "$(SIGN)" $(SIGNOPTS) --identifier dev.mdv.cli $(APP)/Contents/Resources/bin/mdv
 	codesign --force --sign "$(SIGN)" $(SIGNOPTS) $(APP)
 
-# Universal build, signed for distribution.
+# Signed for distribution.
 signed:
-	$(MAKE) app SIGN="Developer ID Application" SIGNOPTS="--options runtime --timestamp" \
-		ARCHS="--arch arm64 --arch x86_64"
+	$(MAKE) app SIGN="Developer ID Application" SIGNOPTS="--options runtime --timestamp"
 	codesign --verify --strict --deep $(APP)
 
 # Signed, notarized and stapled, ready to upload.
