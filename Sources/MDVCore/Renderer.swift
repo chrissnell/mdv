@@ -30,6 +30,9 @@ public final class Renderer {
     private var endsWithBox = false         // the last block emitted draws its own box
     private var marker: (text: NSAttributedString, x: CGFloat)?
     private var footnotes = 0
+    private var depth = 0
+    /// Recursion stops here; anything nested deeper is shown as plain text.
+    private static let maxDepth = 100
 
     private static let registerExtensions: Void = cmark_gfm_core_extensions_ensure_registered()
 
@@ -92,10 +95,18 @@ public final class Renderer {
     private func literal(_ node: Node) -> String { cmark_node_get_literal(node).map { String(cString: $0) } ?? "" }
 
     private func plainText(_ node: Node) -> String {
-        switch type(node) {
-        case "text", "code": return literal(node)
-        case "softbreak", "linebreak": return " "
-        default: return cmark_node_first_child(node).map { children($0).map(plainText).joined() } ?? ""
+        guard let iterator = cmark_iter_new(node) else { return "" }
+        defer { cmark_iter_free(iterator) }
+        var text = ""
+        while true {
+            let event = cmark_iter_next(iterator)
+            if event == CMARK_EVENT_DONE { return text }
+            guard let n = cmark_iter_get_node(iterator) else { continue }
+            switch (type(n), event) {
+            case ("text", _), ("code", _), ("code_block", _): text += literal(n)
+            case ("softbreak", _), ("linebreak", _), ("paragraph", CMARK_EVENT_EXIT): text += " "
+            default: break
+            }
         }
     }
 
@@ -103,6 +114,11 @@ public final class Renderer {
 
     private func blocks(of parent: Node, _ c: Context) {
         guard let first = cmark_node_first_child(parent) else { return }
+        guard depth < Self.maxDepth else {
+            return leaf(c.node.child("p"), c) { self.append(self.plainText(parent), $0, [:]) }
+        }
+        depth += 1
+        defer { depth -= 1 }
         for node in children(first) { block(node, c) }
     }
 
@@ -421,6 +437,9 @@ public final class Renderer {
 
     private func inlines(of parent: Node, _ node: StyleNode, _ extra: Attributes = [:]) {
         guard let first = cmark_node_first_child(parent) else { return }
+        guard depth < Self.maxDepth else { return append(plainText(parent), node, extra) }
+        depth += 1
+        defer { depth -= 1 }
         var stack = [node]      // grows with inline HTML such as <kbd>…</kbd>
         for n in children(first) {
             let current = stack.last!
@@ -546,7 +565,7 @@ public final class Renderer {
                   width: tag.attributes["width"].flatMap { Double($0) }.map { CGFloat($0) }, node, extra)
         default:
             guard let mapped = Self.inlineTags[tag.name] else { return }
-            if !tag.closing { stack.append(node.child(mapped)) }
+            if !tag.closing { if stack.count < Self.maxDepth { stack.append(node.child(mapped)) } }
             else if stack.count > 1, node.tag == mapped { stack.removeLast() }
         }
     }
@@ -604,7 +623,7 @@ public final class Renderer {
                     if styles.last == mapped { styles.removeLast() }
                     if t.name == "a" { _ = links.popLast() }
                 } else {
-                    styles.append(mapped)
+                    if styles.count < Self.maxDepth { styles.append(mapped) }
                     if t.name == "a" { links.append(t.attributes["href"] ?? "") }
                 }
             }
