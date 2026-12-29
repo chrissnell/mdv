@@ -10,9 +10,6 @@ A simple and fast native Markdown viewer for macOS. It doesn't use WebKit or a b
 # Open a file
 mdv README.md
 
-# Open a file with a different theme
-mdv --theme github README.md
-
 # View Markdown piped from another command
 git show HEAD:README.md | mdv
 ```
