@@ -17,11 +17,13 @@ final class CopyButton: NSButton {
     static let side: CGFloat = 26
     static var pasteboard = NSPasteboard.general     // swapped out by tests
     private(set) var codeBlock: CodeBlock?
-    private var hovering = false { didSet { needsDisplay = true } }
+    private var hovering = false { didSet { updateBackground() } }
     private var reset: DispatchWorkItem?
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        wantsLayer = true
+        layer?.cornerRadius = 6
         isBordered = false
         imagePosition = .imageOnly
         title = ""
@@ -38,6 +40,7 @@ final class CopyButton: NSButton {
         codeBlock = block
         reset?.cancel()
         setSymbol("square.on.square")
+        updateBackground()
     }
 
     private func setSymbol(_ name: String) {
@@ -63,15 +66,11 @@ final class CopyButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    override func draw(_ dirtyRect: NSRect) {
-        // Opaque, so a long first line doesn't show through the icon.
-        let shape = NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6)
-        codeBlock?.background.setFill()
-        shape.fill()
-        if hovering {
-            codeBlock?.color.withAlphaComponent(0.18).setFill()
-            shape.fill()
-        }
-        super.draw(dirtyRect)
+    /// Styled through the layer: since macOS 26, a button that overrides `draw` isn't painted on screen.
+    /// Opaque, so a long first line doesn't show through the icon.
+    private func updateBackground() {
+        guard let codeBlock else { return }
+        let fill = hovering ? codeBlock.background.blended(withFraction: 0.18, of: codeBlock.color) : codeBlock.background
+        layer?.backgroundColor = (fill ?? codeBlock.background).cgColor
     }
 }
