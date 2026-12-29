@@ -1,7 +1,6 @@
 # mdv
 
-mdv opens Markdown files in their own window on your Mac. Run `mdv README.md` in a terminal, or
-double-click a file in Finder. You can change how it looks with CSS.
+A simple and fast native Markdown viewer for macOS. It doesn't use WebKit or a browser.
 
 <img src="docs/screenshot.png" width="720" alt="mdv showing its own README">
 
