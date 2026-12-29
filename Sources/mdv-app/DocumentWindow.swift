@@ -43,8 +43,14 @@ final class DocumentWindow: NSWindowController, NSWindowDelegate {
         String(decoding: try Data(contentsOf: url), as: UTF8.self)
     }
 
-    private func reload() {
-        if let text = try? Self.read(url) { view.load(text, baseURL: url) }
+    private func reload(evenIfEmpty: Bool = false) {
+        guard let text = try? Self.read(url) else { return }
+        // Some editors empty a file before writing it. Showing that would lose the reader's place.
+        if text.isEmpty, !evenIfEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.reload(evenIfEmpty: true) }
+            return
+        }
+        view.load(text, baseURL: url)
     }
 
     @objc func printDocument(_ sender: Any?) {

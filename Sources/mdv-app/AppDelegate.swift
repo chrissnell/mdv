@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var windows: [DocumentWindow] = []
-    private var themeWatcher: FileWatcher?
+    private var themeWatchers: [URL: FileWatcher] = [:]
     private var themeName = Themes.current
     private var css = ""
     private var scale: CGFloat = {
@@ -97,11 +97,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func loadTheme() {
         themeName = Themes.current
         applyTheme()
-        themeWatcher = Themes.url(themeName).map { FileWatcher($0) { [weak self] in self?.applyTheme() } }
     }
 
     private func applyTheme() {
         css = Themes.css(themeName)
+        // Imported themes count too, and an edit can change which those are.
+        let files = Themes.files(themeName)
+        themeWatchers = themeWatchers.filter { files.contains($0.key) }
+        for file in files where themeWatchers[file] == nil {
+            themeWatchers[file] = FileWatcher(file) { [weak self] in self?.applyTheme() }
+        }
         windows.forEach { $0.view.css = css }
     }
 

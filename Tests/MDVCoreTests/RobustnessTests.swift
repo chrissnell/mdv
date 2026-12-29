@@ -73,7 +73,58 @@ final class RobustnessTests: XCTestCase {
         XCTAssertGreaterThan(before, 5000)
         view.load(text + "more", baseURL: nil)
         RunLoop.main.run(until: Date() + 0.05)
-        XCTAssertEqual(view.contentView.bounds.minY, before, accuracy: 40)
+        XCTAssertEqual(view.contentView.bounds.minY, before, accuracy: 1)
+    }
+
+    func testEditsElsewhereLeaveTheSameTextInViewAndSelected() {
+        let (view, window) = makeView()
+        defer { window.close() }
+        let lines = (1...800).map { "Paragraph \($0)" }
+        view.load(lines.joined(separator: "\n\n"), baseURL: nil)
+        view.textView.layoutManager?.ensureLayout(for: view.textView.textContainer!)
+        view.contentView.scroll(to: NSPoint(x: 0, y: 9000))
+        RunLoop.main.run(until: Date() + 0.05)
+
+        func top() -> (String, CGFloat) {
+            let text = view.textView, y = view.contentView.bounds.minY - text.textContainerOrigin.y
+            let glyph = text.layoutManager!.glyphIndex(for: NSPoint(x: 0, y: y), in: text.textContainer!)
+            let line = text.layoutManager!.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let string = text.string as NSString
+            return (string.substring(with: string.paragraphRange(for: NSRange(location: glyph, length: 0))), y - line.minY)
+        }
+        let before = top()
+        view.textView.setSelectedRange((view.textView.string as NSString).range(of: "Paragraph 400"))
+
+        var edited = lines
+        edited[700] = "Changed near the end"
+        edited.insert(contentsOf: (1...50).map { "New \($0)" }, at: 3)
+        view.load(edited.joined(separator: "\n\n"), baseURL: nil)
+        RunLoop.main.run(until: Date() + 0.05)
+        XCTAssertEqual(top().0, before.0)
+        XCTAssertEqual(top().1, before.1, accuracy: 1)
+        XCTAssertEqual((view.textView.string as NSString).substring(with: view.textView.selectedRange()), "Paragraph 400")
+    }
+
+    func testPositionMap() {
+        func moved(_ needle: String, _ old: String, _ new: String) -> String {
+            let index = PositionMap(from: old, to: new).map((old as NSString).range(of: needle).location)
+            XCTAssertLessThanOrEqual(index, new.utf16.count)
+            return String((new as NSString).substring(from: index).prefix(5))
+        }
+        let old = "alpha\nbravo\nsame\ncharl\nsame\ndelta\n"
+        XCTAssertEqual(moved("delta", old, old), "delta")
+        XCTAssertEqual(moved("delta", old, "new\n" + old), "delta")
+        XCTAssertEqual(moved("charl", old, "x\nalpha\nbravo\nsame\ncharl\nsame\ndelta!\n"), "charl")
+        XCTAssertEqual(moved("same\ndelta", old, "x\nalpha\nbravo\nsame\ncharl\nsame\ndelta\nend\n"), "same\n")
+        // Edited in place, with changes either side: lands on the new version of the line.
+        XCTAssertEqual(moved("charl", old, "x\nalpha\nbravo\nsame\nCHARL\nsame\ndelta\nend\n"), "CHARL")
+        XCTAssertEqual(moved("charl", old, ""), "")
+        XCTAssertEqual(PositionMap(from: "", to: "abc").map(0), 0)
+        for index in 0...old.utf16.count {
+            for new in ["", "x", "delta\nalpha\n", "same\n", old + old] {
+                XCTAssertTrue((0...new.utf16.count).contains(PositionMap(from: old, to: new).map(index)))
+            }
+        }
     }
 
     func testOnlyRegularFilesWithinTheLimitAreRead() throws {
