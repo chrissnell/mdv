@@ -1,9 +1,9 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
     name: "mdv",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v26)],
     products: [.library(name: "MDVCore", targets: ["MDVCore"])],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-cmark.git", from: "0.7.0"),
@@ -17,5 +17,6 @@ let package = Package(
         // Links no AppKit, so the command itself starts instantly.
         .executableTarget(name: "mdv"),
         .testTarget(name: "MDVCoreTests", dependencies: ["MDVCore"]),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

@@ -2,6 +2,8 @@
 
 A small, fast, native Markdown viewer for macOS. AppKit and TextKit, no web view.
 
+<img src="docs/screenshot.png" width="720" alt="mdv showing its own README">
+
 ```sh
 make install          # /Applications/mdv.app, /opt/homebrew/bin/mdv, default app for .md
 mdv README.md
@@ -9,7 +11,7 @@ git show HEAD:README.md | mdv
 mdv --theme github README.md
 ```
 
-Needs macOS 13 or later, and Xcode to build.
+Needs an Apple silicon Mac with macOS 26 or later, and Xcode to build.
 
 `make install APPDIR=~/Applications BINDIR=~/bin` installs elsewhere; `make test` runs the tests.
 
