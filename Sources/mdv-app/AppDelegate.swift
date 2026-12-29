@@ -1,0 +1,148 @@
+import AppKit
+import MDVCore
+import UniformTypeIdentifiers
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var windows: [DocumentWindow] = []
+    private var themeWatcher: FileWatcher?
+    private var themeName = Themes.current
+    private var css = ""
+    private var scale: CGFloat = {
+        let s = UserDefaults.standard.double(forKey: "scale")
+        return s > 0 ? min(3, max(0.5, s)) : 1
+    }()
+
+    // MARK: Lifecycle
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.build(delegate: self)
+        loadTheme()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // `mdv --theme x` writes our defaults from another process.
+        UserDefaults.standard.addObserver(self, forKeyPath: "theme", options: [], context: nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if windows.isEmpty { openDocument(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { DefaultHandler.registerOnFirstLaunch() }
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        DispatchQueue.main.async { if Themes.current != self.themeName { self.loadTheme() } }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    func application(_ app: NSApplication, open urls: [URL]) { urls.forEach(open) }
+
+    // MARK: Documents
+
+    private func open(_ url: URL) {
+        let url = url.standardizedFileURL
+        if let existing = windows.first(where: { $0.url == url }) {
+            existing.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        do {
+            let document = try DocumentWindow(url: url, css: css, scale: scale)
+            document.view.openLink = { [weak self] in self?.follow($0) }
+            document.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
+            if ProcessInfo.processInfo.environment["MDV_TIMING"] != nil {
+                document.view.onFirstDraw = { Timing.report("first draw") }
+            }
+            windows.append(document)
+            document.window?.makeKeyAndOrderFront(nil)
+            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    private func follow(_ url: URL) {
+        guard url.isFileURL else {
+            if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
+            return
+        }
+        let parts = url.path.components(separatedBy: "#")
+        let file = URL(fileURLWithPath: parts[0])
+        if ["md", "markdown", "mdown", "mkd"].contains(file.pathExtension.lowercased()) {
+            open(file)
+            if parts.count > 1 { windows.first { $0.url == file.standardizedFileURL }?.view.scroll(toAnchor: parts[1]) }
+        } else {
+            // A document shouldn't be able to launch things; show the file instead.
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        }
+    }
+
+    @objc func openDocument(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = DefaultHandler.types + [.plainText]
+        panel.begin { response in
+            if response == .OK { panel.urls.forEach(self.open) }
+            else if self.windows.isEmpty { NSApp.terminate(nil) }
+        }
+    }
+
+    @objc func openRecent(_ sender: NSMenuItem) { (sender.representedObject as? URL).map(open) }
+
+    @objc func makeDefault(_ sender: Any?) {
+        DefaultHandler.register { error in if let error { NSAlert(error: error).runModal() } }
+    }
+
+    // MARK: Appearance
+
+    private func loadTheme() {
+        themeName = Themes.current
+        applyTheme()
+        themeWatcher = Themes.url(themeName).map { FileWatcher($0) { [weak self] in self?.applyTheme() } }
+    }
+
+    private func applyTheme() {
+        css = Themes.css(themeName)
+        windows.forEach { $0.view.css = css }
+    }
+
+    @objc func selectTheme(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.title, forKey: "theme")
+        loadTheme()
+    }
+
+    @objc func showThemes(_ sender: Any?) {
+        try? FileManager.default.createDirectory(at: Themes.userDirectory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(Themes.userDirectory)
+    }
+
+    @objc func zoomIn(_ sender: Any?) { zoom(scale * 1.1) }
+    @objc func zoomOut(_ sender: Any?) { zoom(scale / 1.1) }
+    @objc func zoomReset(_ sender: Any?) { zoom(1) }
+
+    private func zoom(_ value: CGFloat) {
+        scale = min(3, max(0.5, value))
+        UserDefaults.standard.set(Double(scale), forKey: "scale")
+        windows.forEach { $0.view.scale = scale }
+    }
+
+    // MARK: Dynamic menus
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if menu.title == "Theme" {
+            for name in Themes.names() {
+                menu.addItem(withTitle: name, action: #selector(selectTheme), keyEquivalent: "").state = name == themeName ? .on : .off
+            }
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Show Themes Folder", action: #selector(showThemes), keyEquivalent: "")
+        } else {
+            for url in NSDocumentController.shared.recentDocumentURLs {
+                let item = menu.addItem(withTitle: url.lastPathComponent, action: #selector(openRecent), keyEquivalent: "")
+                item.representedObject = url
+                item.toolTip = url.path
+            }
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Clear Menu", action: #selector(NSDocumentController.clearRecentDocuments), keyEquivalent: "")
+                .target = NSDocumentController.shared
+        }
+    }
+}

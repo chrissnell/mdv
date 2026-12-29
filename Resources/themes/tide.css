@@ -1,0 +1,69 @@
+/* Avenir Next throughout, ink-blue code cards and a single teal accent. */
+:root {
+  --display: "Avenir Next", system-ui;
+  --body: "Avenir Next", system-ui;
+  --text: #26323d; --heading: #0f1f2e; --muted: #647483; --faint: #9fb0bd;
+  --bg: #fcfdfd; --surface: #eef4f5; --line: #dbe5e8;
+  --link: #0b7a80; --chip: #e4f1f1; --chip-text: #0a5f66;
+  --note: #2468c4; --tip: #1b8455; --important: #7a4cc9; --warning: #a96500; --caution: #c93a4b;
+  --note-bg: #edf3fc; --tip-bg: #eaf6f0; --important-bg: #f3eefb; --warning-bg: #fcf4e4; --caution-bg: #fceef0;
+  --check: #0b7a80; --card: #142433; --card-line: #142433;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #c9d5de; --heading: #f1f6f9; --muted: #8799a8; --faint: #566877;
+    --bg: #0f1a24; --surface: #172633; --line: #263846;
+    --link: #5fd0cb; --chip: #1a2f3a; --chip-text: #93e0da;
+    --note: #7db4ff; --tip: #67d39b; --important: #bd9dff; --warning: #f2bd62; --caution: #ff8a94;
+    --note-bg: #14273d; --tip-bg: #13302b; --important-bg: #212543; --warning-bg: #2b2a24; --caution-bg: #2d2230;
+    --check: #23918d; --card: #0a131b; --card-line: #22333f;
+  }
+}
+
+body { font-family: var(--body); font-size: 16.5px; line-height: 1.65; max-width: 700px; padding: 36px 44px 88px; }
+strong { color: var(--heading); }
+
+h1, h2, h3 { font-family: var(--display); color: var(--heading); }
+h1 { font-size: 2.4em; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; margin: 1em 0 0.5em; }
+h2 { font-size: 1.6em; font-weight: 600; letter-spacing: -0.01em; margin: 1.7em 0 0.55em; }
+h3 { font-size: 1.25em; font-weight: 600; margin: 1.5em 0 0.45em; }
+h4 { color: var(--heading); }
+h5, h6 { color: var(--link); }
+
+code { background: var(--chip); color: var(--chip-text); padding: 2px 5px; }
+
+/* Code sits on a dark card in both modes, so its palette is fixed. */
+pre { background: var(--card); border: 1px solid var(--card-line); border-radius: 12px; padding: 18px 20px; margin: 0.6em 0 1.5em; line-height: 1.6; }
+pre code { background: none; color: #d6e2ea; padding: 0; }
+pre copy { color: #869eb0; }
+pre .keyword { color: #ff9e8a; }
+pre .string { color: #a8dc9c; }
+pre .comment { color: #869eb0; font-style: italic; }
+pre .number { color: #f4c879; }
+pre .type { color: #7fd6e8; }
+pre .function { color: #9dbcff; }
+pre .property { color: #7fd6e8; }
+pre .inserted { color: #a8dc9c; }
+pre .deleted { color: #ff9e8a; }
+
+checkbox.checked { color: var(--check); }
+marker { color: var(--link); font-weight: 600; }
+
+blockquote { font-style: italic; font-size: 1.05em; border-left: 3px solid var(--link); padding: 4px 0 4px 20px; margin: 0.6em 0 1.4em; }
+blockquote code { font-style: normal; }
+blockquote blockquote { font-size: 1em; }
+
+.note, .tip, .important, .warning, .caution { font-style: normal; font-size: 0.96em; border-left: 0; border-radius: 12px; padding: 14px 18px 7px; }
+.note { background: var(--note-bg); }
+.tip { background: var(--tip-bg); }
+.important { background: var(--important-bg); }
+.warning { background: var(--warning-bg); }
+.caution { background: var(--caution-bg); }
+.note code, .tip code, .important code, .warning code, .caution code { background: #7f8c9826; color: var(--heading); }
+.note pre code, .tip pre code, .important pre code, .warning pre code, .caution pre code { background: none; color: #d6e2ea; }
+
+table { font-size: 0.92em; margin: 0.6em 0 1.6em; }
+th { color: var(--muted); font-size: 0.92em; border-bottom: 2px solid var(--line); }
+th, td { padding: 9px 12px; }
+
+hr { margin: 2.6em 0; }

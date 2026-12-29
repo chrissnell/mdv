@@ -1,0 +1,326 @@
+import AppKit
+
+/// Read-only text view that keeps its text in a centred column.
+public final class MarkdownTextView: NSTextView {
+    var column = Style() { didSet { layoutColumn(for: frame.width) } }
+    var onAppearanceChange: (() -> Void)?
+    /// Room either side of the text for code chips, which overhang it; TextKit clips at the container.
+    static let bleed: CGFloat = 8
+    var onFirstDraw: (() -> Void)?
+
+    public override func setFrameSize(_ size: NSSize) {
+        layoutColumn(for: size.width)
+        super.setFrameSize(size)
+    }
+
+    private func layoutColumn(for width: CGFloat) {
+        let side = max(column.padding.left, (width - (column.maxWidth ?? .greatestFiniteMagnitude)) / 2)
+        let inset = NSSize(width: max(0, floor(side) - Self.bleed), height: column.padding.top)
+        if inset != textContainerInset { textContainerInset = inset }
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChange?()
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if let f = onFirstDraw { onFirstDraw = nil; f() }
+    }
+
+    // The text view would otherwise put its I-beam back over the button.
+    public override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if subviews.contains(where: { $0 is CopyButton && !$0.isHidden && $0.frame.contains(point) }) {
+            NSCursor.pointingHand.set()
+        } else {
+            super.mouseMoved(with: event)
+        }
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        guard plain, let scroll = enclosingScrollView else { return super.keyDown(with: event) }
+        switch event.charactersIgnoringModifiers {
+        case " ": event.modifierFlags.contains(.shift) ? scroll.pageUp(nil) : scroll.pageDown(nil)
+        case "j", "\u{F701}": nudge(48)
+        case "k", "\u{F700}": nudge(-48)
+        case "g", "\u{F729}": scrollToBeginningOfDocument(nil)
+        case "G", "\u{F72B}": scrollToEndOfDocument(nil)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    private func nudge(_ dy: CGFloat) {
+        guard let clip = enclosingScrollView?.contentView else { return }
+        let y = min(max(0, clip.bounds.minY + dy), max(0, frame.height - clip.bounds.height))
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+}
+
+/// Renders markdown into a scrolling text view.
+public final class MarkdownView: NSScrollView, NSTextViewDelegate {
+    public let textView: MarkdownTextView
+    public var css = "" { didSet { if css != oldValue { render() } } }
+    public var scale: CGFloat = 1 { didSet { if scale != oldValue { render() } } }
+    public var openLink: ((URL) -> Void)?
+    public var onRender: ((Style) -> Void)?
+    public var onFirstDraw: (() -> Void)? {
+        get { textView.onFirstDraw }
+        set { textView.onFirstDraw = newValue }
+    }
+
+    private var markdown: String?
+    private var baseURL: URL?
+    private var anchors: [String: Int] = [:]
+    private var renderedDark: Bool?
+    private static let images = NSCache<NSString, NSImage>()
+
+    public override init(frame: NSRect) {
+        // TextKit 1: its text blocks and tables have no TextKit 2 equivalent.
+        let storage = NSTextStorage(), layout = ChipLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: frame.width, height: .greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        container.lineFragmentPadding = MarkdownTextView.bleed
+        layout.delegate = layout
+        layout.allowsNonContiguousLayout = true     // lay out what's visible, not the whole file
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        textView = MarkdownTextView(frame: NSRect(origin: .zero, size: frame.size), textContainer: container)
+        super.init(frame: frame)
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = .width
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
+        textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]  // colours come from the stylesheet
+        textView.delegate = self
+        textView.onAppearanceChange = { [weak self] in
+            guard let self, self.renderedDark != self.isDark else { return }
+            self.render()
+        }
+        hasVerticalScroller = true
+        documentView = textView
+
+        contentView.postsBoundsChangedNotifications = true
+        textView.postsFrameChangedNotifications = true
+        for (name, view) in [(NSView.boundsDidChangeNotification, contentView), (NSView.frameDidChangeNotification, textView)] as [(Notification.Name, NSView)] {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateCopyButtons), name: name, object: view)
+        }
+        layout.onLayout = { [weak self] in self?.scheduleCopyButtons() }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    private var isDark: Bool { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+
+    public func load(_ markdown: String, baseURL: URL?) {
+        guard markdown != self.markdown || baseURL != self.baseURL else { return }
+        self.markdown = markdown
+        self.baseURL = baseURL
+        render()
+    }
+
+    /// Files past this size show their opening first and finish rendering in the background.
+    private static let largeFile = 100_000
+    private static let previewSize = 30_000
+    private var generation = 0
+    private var isPartial = false
+    private var pendingAnchor: String?
+
+    private func render() {
+        guard let markdown else { return }
+        generation += 1
+        renderedDark = isDark
+        let sheet = Stylesheet([baseCSS, css], dark: isDark, scale: scale), baseURL = baseURL
+        guard markdown.utf8.count > Self.largeFile else {
+            isPartial = false
+            return show(Renderer.render(markdown, sheet: sheet, baseURL: baseURL))
+        }
+        if textView.textStorage?.length == 0 {
+            isPartial = true
+            show(Renderer.render(Self.preview(of: markdown), sheet: sheet, baseURL: baseURL))
+        }
+        let current = generation
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let doc = Renderer.render(markdown, sheet: sheet, baseURL: baseURL)
+            DispatchQueue.main.async {
+                guard let self, self.generation == current else { return }
+                self.isPartial = false
+                self.show(doc)
+                if let anchor = self.pendingAnchor { self.pendingAnchor = nil; self.scroll(toAnchor: anchor) }
+            }
+        }
+    }
+
+    /// The first few screens, cut at a paragraph break.
+    static func preview(of markdown: String) -> String {
+        let utf8 = markdown.utf8
+        let end = utf8.index(utf8.startIndex, offsetBy: previewSize, limitedBy: utf8.endIndex) ?? utf8.endIndex
+        let head = String(decoding: utf8[..<end], as: UTF8.self)
+        return head.range(of: "\n\n", options: .backwards).map { String(head[..<$0.lowerBound]) } ?? head
+    }
+
+    private func show(_ doc: RenderedDocument) {
+        let top = topCharacter()
+        anchors = doc.anchors
+        let background = doc.body.background ?? .textBackgroundColor
+        textView.backgroundColor = background
+        backgroundColor = background
+        textView.column = doc.body
+        textView.textStorage?.setAttributedString(doc.text)
+        if top > 0 { scroll(toCharacter: top) }
+        loadImages()
+        scheduleCopyButtons()
+        onRender?(doc.body)
+    }
+
+    // MARK: Copy buttons
+
+    private var copyButtons: [CopyButton] = []
+    private var copyButtonsScheduled = false
+    private var showsCopyButtons = true
+
+    private func scheduleCopyButtons() {
+        guard !copyButtonsScheduled else { return }
+        copyButtonsScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.copyButtonsScheduled = false
+            self?.updateCopyButtons()
+        }
+    }
+
+    /// Places a button on each code block in view, reusing them as blocks scroll past.
+    @objc private func updateCopyButtons() {
+        guard showsCopyButtons, let storage = textView.textStorage, let layout = textView.layoutManager,
+              let container = textView.textContainer else { return }
+        let origin = textView.textContainerOrigin
+        let visible = contentView.bounds.offsetBy(dx: -origin.x, dy: -origin.y)
+        let characters = layout.characterRange(forGlyphRange: layout.glyphRange(forBoundingRect: visible, in: container), actualGlyphRange: nil)
+
+        var placed: [(CodeBlock, NSPoint)] = []
+        storage.enumerateAttribute(.codeBlock, in: characters) { value, range, _ in
+            guard let code = value as? CodeBlock else { return }
+            var whole = NSRange()
+            storage.attribute(.codeBlock, at: range.location, longestEffectiveRange: &whole, in: NSRange(location: 0, length: storage.length))
+            var frame = layout.boundsRect(for: code.block, glyphRange: layout.glyphRange(forCharacterRange: whole, actualCharacterRange: nil))
+            guard frame.width > 0 else { return }
+            let top = code.block.width(for: .margin, edge: .minY)
+            frame.origin.y += top
+            frame.size.height -= top
+            // Centred on one-line blocks, tucked into the corner of taller ones.
+            let inset = min(8, max(0, (frame.height - CopyButton.side) / 2))
+            placed.append((code, NSPoint(x: origin.x + frame.maxX - CopyButton.side - 8, y: origin.y + frame.minY + inset)))
+        }
+
+        // Keep each block on the button it already has, so a tick survives scrolling.
+        var spare = copyButtons.filter { button in !placed.contains { $0.0 === button.codeBlock } }
+        for (code, point) in placed {
+            let button = copyButtons.first { $0.codeBlock === code } ?? spare.popLast() ?? {
+                let new = CopyButton()
+                copyButtons.append(new)
+                textView.addSubview(new)
+                return new
+            }()
+            button.show(code)
+            button.setFrameOrigin(point)
+            button.isHidden = false
+        }
+        spare.forEach { $0.isHidden = true }
+    }
+
+    // MARK: Scrolling
+
+    private func topCharacter() -> Int {
+        guard contentView.bounds.minY > 0, let layout = textView.layoutManager, let container = textView.textContainer else { return 0 }
+        let origin = textView.textContainerOrigin
+        let point = NSPoint(x: 0, y: contentView.bounds.minY - origin.y)
+        return layout.characterIndexForGlyph(at: layout.glyphIndex(for: point, in: container))
+    }
+
+    private func scroll(toCharacter index: Int, margin: CGFloat = 0) {
+        guard let layout = textView.layoutManager, let length = textView.textStorage?.length, length > 0 else { return }
+        layout.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(index + 1, length)))
+        let glyph = layout.glyphIndexForCharacter(at: min(index, length - 1))
+        let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        textView.scroll(NSPoint(x: 0, y: max(0, rect.minY + textView.textContainerOrigin.y - margin)))
+    }
+
+    public func scroll(toAnchor name: String) {
+        guard let index = anchors[name.removingPercentEncoding?.lowercased() ?? name] else {
+            if isPartial { pendingAnchor = name }
+            return
+        }
+        scroll(toCharacter: index, margin: 12)
+    }
+
+    // MARK: Links
+
+    public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard let href = link as? String else { return false }
+        if href.hasPrefix("#") { scroll(toAnchor: String(href.dropFirst())) }
+        else if let url = Renderer.resolve(href, baseURL) { openLink?(url) }
+        return true
+    }
+
+    // MARK: Images
+
+    private func loadImages() {
+        guard let storage = textView.textStorage else { return }
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            guard let attachment = value as? ImageAttachment else { return }
+            let url = attachment.url
+            var key = url.absoluteString
+            if url.isFileURL, let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date {
+                key += "@\(date.timeIntervalSince1970)"
+            }
+            if let cached = Self.images.object(forKey: key as NSString) { return attachment.image = cached }
+            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+                guard let data, let image = NSImage(data: data), image.isValid else { return }
+                DispatchQueue.main.async {
+                    Self.images.setObject(image, forKey: key as NSString)
+                    attachment.image = image
+                    self?.refresh(attachment)
+                }
+            }.resume()
+        }
+    }
+
+    private func refresh(_ attachment: ImageAttachment) {
+        guard let storage = textView.textStorage, let layout = textView.layoutManager else { return }
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            guard value as? ImageAttachment === attachment else { return }
+            layout.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+            layout.invalidateDisplay(forCharacterRange: range)
+            stop.pointee = true
+        }
+    }
+
+    // MARK: Printing
+
+    /// Always prints the light palette, sized to the paper.
+    public func printOperation() -> NSPrintOperation {
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        info.horizontalPagination = .fit
+        info.isVerticallyCentered = false
+        let width = info.paperSize.width - info.leftMargin - info.rightMargin
+        let page = MarkdownView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
+        page.showsCopyButtons = false
+        page.appearance = NSAppearance(named: .aqua)
+        page.css = css + "\nbody { padding: 0; max-width: none; font-size: 11px; background: #fff; }"
+        page.show(Renderer.render(markdown ?? "", sheet: Stylesheet([baseCSS, page.css], dark: false), baseURL: baseURL))
+        page.textView.drawsBackground = false
+        let view = page.textView
+        view.layoutManager?.ensureLayout(for: view.textContainer!)
+        view.sizeToFit()
+        let operation = NSPrintOperation(view: view, printInfo: info)
+        objc_setAssociatedObject(operation, &Self.pageKey, page, .OBJC_ASSOCIATION_RETAIN)
+        return operation
+    }
+    private static var pageKey = 0
+}

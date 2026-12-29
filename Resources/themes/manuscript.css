@@ -1,0 +1,19 @@
+/* Warm paper and a serif face, for long reads. */
+:root {
+  --text: #2b2520; --muted: #7a6e62; --faint: #b3a797;
+  --bg: #fbf7ef; --surface: #f3ecdf; --line: #e2d7c5; --link: #a3472a;
+  --keyword: #a3472a; --string: #5c7a29; --comment: #9a8d7d; --number: #8a5a00;
+  --type: #2f6f73; --function: #2f5d8a; --property: #7a4b7d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e4dacb; --muted: #a4978a; --faint: #6f665c;
+    --bg: #211d19; --surface: #2c2722; --line: #40382f; --link: #e8926f;
+    --keyword: #e8926f; --string: #b3c77a; --comment: #8a7f72; --number: #e0b661;
+    --type: #83c5c0; --function: #8fb8de; --property: #cfa2d1;
+  }
+}
+body { font-family: ui-serif; font-size: 17px; line-height: 1.65; max-width: 660px; }
+h1 { font-weight: 600; font-size: 2.1em; }
+h2 { font-weight: 600; }
+blockquote { font-style: italic; }
