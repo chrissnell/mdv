@@ -25,6 +25,7 @@ public final class Renderer {
     private let body: StyleNode
     private let baseURL: URL?
     private var anchors: [String: Int] = [:]
+    private var repeats: [String: Int] = [:]        // last suffix used for a repeated heading
     private var pendingMargin: CGFloat = 0
     private var atStart = true              // first child of a box: its top margin collapses away
     private var endsWithBox = false         // the last block emitted draws its own box
@@ -524,8 +525,9 @@ public final class Renderer {
 
     private func addAnchor(_ title: String, at location: Int) {
         let base = Self.slug(title)
-        var slug = base, n = 1
-        while anchors[slug] != nil { slug = "\(base)-\(n)"; n += 1 }
+        var slug = base, n = repeats[base] ?? 0
+        while anchors[slug] != nil { n += 1; slug = "\(base)-\(n)" }
+        repeats[base] = n
         anchors[slug] = location
     }
 
@@ -583,7 +585,8 @@ public final class Renderer {
         }
     }
 
-    private static let htmlToken = try! NSRegularExpression(pattern: #"<!--[\s\S]*?-->|</?[A-Za-z][^>]*>|[^<]+|<"#)
+    // As in browsers, a comment that's never closed runs to the end.
+    private static let htmlToken = try! NSRegularExpression(pattern: #"<!--[\s\S]*?(?:-->|\z)|</?[A-Za-z][^>]*>|[^<]+|<"#)
 
     private func html(_ source: String, _ c: Context) {
         var context = c

@@ -60,5 +60,19 @@ final class DocumentWindow: NSWindowController, NSWindowDelegate {
 
     @objc func revealInFinder(_ sender: Any?) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
 
-    func windowWillClose(_ notification: Notification) { onClose?(self) }
+    func windowWillClose(_ notification: Notification) {
+        deleteIfPiped()
+        onClose?(self)
+    }
+
+    /// Whether this is input the `mdv` command copied to a temporary file.
+    static func isPiped(_ url: URL) -> Bool {
+        let folder = url.standardizedFileURL.deletingLastPathComponent()
+        return url.lastPathComponent == "stdin.md" && folder.lastPathComponent.hasPrefix("mdv.")
+            && folder.deletingLastPathComponent().path == FileManager.default.temporaryDirectory.standardizedFileURL.path
+    }
+
+    func deleteIfPiped() {
+        if Self.isPiped(url) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    }
 }

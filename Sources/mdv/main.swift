@@ -49,8 +49,8 @@ func contentsDirectory() -> String {
     return "/" + parts.dropLast(3).joined(separator: "/")
 }
 
-/// Spools piped input to a file the app can open.
-func spoolStandardInput() -> String {
+/// Copies piped input to a file the app can open. The app deletes it when its window closes.
+func spool(_ input: Int32) -> String {
     var directory = Array(((getenv("TMPDIR").map { String(cString: $0) } ?? "/tmp") + "/mdv.XXXXXX").utf8CString)
     guard mkdtemp(&directory) != nil else { fail("can't create a temporary folder") }
     let path = String(cString: directory) + "/stdin.md"
@@ -58,11 +58,19 @@ func spoolStandardInput() -> String {
     guard fd >= 0 else { fail("can't write \(path)") }
     var buffer = [UInt8](repeating: 0, count: 65536)
     while true {
-        let n = read(STDIN_FILENO, &buffer, buffer.count)
-        if n <= 0 { break }
+        let n = read(input, &buffer, buffer.count)
+        if n == 0 { break }
+        if n < 0 {
+            if errno == EINTR { continue }
+            let reason = String(cString: strerror(errno))
+            unlink(path)
+            rmdir(&directory)
+            fail("can't read input: \(reason)")
+        }
         var offset = 0
         while offset < n {
             let written = buffer.withUnsafeBytes { write(fd, $0.baseAddress! + offset, n - offset) }
+            if written < 0, errno == EINTR { continue }
             guard written > 0 else { fail("can't write \(path)") }
             offset += written
         }
@@ -107,11 +115,18 @@ if files.isEmpty && theme != nil { exit(0) }
 if files.isEmpty { fputs(usage, stderr); exit(2) }
 
 let paths = files.map { file -> String in
-    if file == "-" { return spoolStandardInput() }
+    if file == "-" { return spool(STDIN_FILENO) }
     guard let path = realPath(file) else { fail("\(file): \(String(cString: strerror(errno)))") }
     var info = stat()
     guard stat(path, &info) == 0, info.st_mode & S_IFMT != S_IFDIR else { fail("\(file): is a directory") }
     guard access(path, R_OK) == 0 else { fail("\(file): permission denied") }
+    // A pipe, such as `mdv <(command)`, exists only in this process.
+    if info.st_mode & S_IFMT != S_IFREG {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { fail("\(file): \(String(cString: strerror(errno)))") }
+        defer { close(fd) }
+        return spool(fd)
+    }
     return path
 }
 
