@@ -12,6 +12,7 @@ mdv README.md
 
 # View Markdown piped from another command
 git show HEAD:README.md | mdv
+mdv <(git show HEAD:README.md)
 ```
 
 Images from the web aren't fetched until you click them, since loading one tells its server you opened the

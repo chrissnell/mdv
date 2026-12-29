@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         DispatchQueue.main.async { if Themes.current != self.themeName { self.loadTheme() } }
     }
 
+    func applicationWillTerminate(_ notification: Notification) { windows.forEach { $0.deleteIfPiped() } }
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
@@ -55,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             windows.append(document)
             document.window?.makeKeyAndOrderFront(nil)
-            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+            if !DocumentWindow.isPiped(url) { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
         } catch {
             NSAlert(error: error).runModal()
         }

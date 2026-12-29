@@ -35,6 +35,18 @@ final class RobustnessTests: XCTestCase {
         }
     }
 
+    func testRepetitionStaysLinear() {
+        let start = Date()
+        let headings = Renderer.render(String(repeating: "# a\n\n", count: 8000), sheet: sheet, baseURL: nil)
+        XCTAssertEqual(headings.anchors.count, 8000)
+        XCTAssertNotNil(headings.anchors["a-7999"])
+        let comments = Renderer.render("<div>shown\n" + String(repeating: "<!-- ", count: 8000), sheet: sheet, baseURL: nil)
+        XCTAssertEqual(comments.text.string, "shown \n")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.5)     // was over five seconds
+        let long = Renderer.render("<div>a<!-- " + String(repeating: "x", count: 3_000_000) + " -->b</div>", sheet: sheet, baseURL: nil)
+        XCTAssertEqual(long.text.string, "ab\n")
+    }
+
     func testDeepNestingInALargeFileSurvivesTheBackgroundRender() {
         let (view, window) = makeView()
         defer { window.close() }
