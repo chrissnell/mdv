@@ -146,18 +146,19 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         generation += 1
         renderedDark = isDark
         let sheet = Stylesheet([baseCSS, css], dark: isDark, scale: scale), baseURL = baseURL
+        let drawing = { [diagrams] in diagrams[$0] ?? Self.drawings.object(forKey: DiagramKey($0)) }
         guard markdown.utf8.count > Self.largeFile else {
             isPartial = false
-            return show(Renderer.render(markdown, sheet: sheet, baseURL: baseURL))
+            return show(Renderer.render(markdown, sheet: sheet, baseURL: baseURL, drawing: drawing))
         }
         if textView.textStorage?.length == 0 {
             isPartial = true
-            show(Renderer.render(Self.preview(of: markdown), sheet: sheet, baseURL: baseURL))
+            show(Renderer.render(Self.preview(of: markdown), sheet: sheet, baseURL: baseURL, drawing: drawing))
         }
         let current = generation
         // The renderer recurses, and a dispatch queue's 512 KB stack is too small for deeply nested documents.
         let thread = Thread { [weak self] in
-            let doc = autoreleasepool { Renderer.render(markdown, sheet: sheet, baseURL: baseURL) }
+            let doc = autoreleasepool { Renderer.render(markdown, sheet: sheet, baseURL: baseURL, drawing: drawing) }
             DispatchQueue.main.async {
                 guard let self, self.generation == current else { return }
                 self.isPartial = false
@@ -195,6 +196,7 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         textView.setSelectedRange(NSRange(location: start, length: max(0, end - start)))
         if let top { scroll(toCharacter: positions.map(top.character), margin: -top.offset) }
         scheduleButtons()
+        drawDiagrams(doc.diagrams)
         onRender?(doc.body)
     }
 
@@ -313,6 +315,7 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
     // MARK: Links
 
     public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        if let diagram = link as? DiagramAttachment { DiagramWindow.show(diagram, over: window); return true }
         guard let href = link as? String else { return false }
         if href.hasPrefix("#") { scroll(toAnchor: String(href.dropFirst())) }
         else if let url = Renderer.resolve(href, baseURL) { openLink?(url) }
@@ -402,6 +405,77 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         scheduleButtons()
     }
 
+    // MARK: Diagrams
+
+    private final class DiagramKey: NSObject {
+        let diagram: Diagram
+        init(_ diagram: Diagram) { self.diagram = diagram }
+        override var hash: Int { diagram.hashValue }
+        override func isEqual(_ other: Any?) -> Bool { (other as? DiagramKey)?.diagram == diagram }
+    }
+    /// Recently drawn ones, for going back to a file or appearance.
+    private static let drawings: NSCache<DiagramKey, NSImage> = {
+        let cache = NSCache<DiagramKey, NSImage>()
+        cache.totalCostLimit = 128 << 20
+        return cache
+    }()
+    /// What one document may have drawn; the rest stay as source.
+    private static let maxDiagrams = 100, maxDiagramPixels = 100_000_000
+
+    private var diagrams: [Diagram: NSImage] = [:]      // the ones in this document
+    private var failedDiagrams: Set<Diagram> = []
+    private var waitingDiagrams: Set<Diagram> = []
+    private var wantedDiagrams: Set<Diagram> = []
+    private var diagramRender: DispatchWorkItem?
+
+    private static func pixels(_ image: NSImage) -> Int { image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0 }
+
+    private func drawDiagrams(_ all: [Diagram]) {
+        guard showsButtons else { return }      // printing draws its own
+        wantedDiagrams = Set(all.prefix(Self.maxDiagrams))
+        failedDiagrams.formIntersection(wantedDiagrams)
+        for diagram in wantedDiagrams where diagrams[diagram] == nil { diagrams[diagram] = Self.drawings.object(forKey: DiagramKey(diagram)) }
+        diagrams = diagrams.filter { wantedDiagrams.contains($0.key) }
+        for diagram in all where wantedDiagrams.contains(diagram) && diagrams[diagram] == nil
+            && !failedDiagrams.contains(diagram) && waitingDiagrams.insert(diagram).inserted {
+            DiagramLoader.load(diagram, wanted: { [weak self] in self?.canDraw(diagram) ?? false }) { [weak self] image in
+                self?.finish(diagram, image)
+            }
+        }
+    }
+
+    private func canDraw(_ diagram: Diagram) -> Bool {
+        wantedDiagrams.contains(diagram) && diagrams.values.reduce(0) { $0 + Self.pixels($1) } < Self.maxDiagramPixels
+    }
+
+    private func finish(_ diagram: Diagram, _ image: NSImage?) {
+        waitingDiagrams.remove(diagram)
+        if let image {
+            Self.drawings.setObject(image, forKey: DiagramKey(diagram), cost: Self.pixels(image) * 4)
+            guard wantedDiagrams.contains(diagram) else { return }
+            diagrams[diagram] = image
+        } else if wantedDiagrams.contains(diagram) {
+            failedDiagrams.insert(diagram)
+        }
+        // Rendering again puts the images in place. Do it once for diagrams that finish close together.
+        guard image != nil, diagramRender == nil else { return }
+        let item = DispatchWorkItem { [weak self] in self?.diagramRender = nil; self?.render() }
+        diagramRender = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + (waitingDiagrams.isEmpty ? 0 : 0.15), execute: item)
+    }
+
+    /// Draws the document's diagrams for paper. Only ones already shown on screen, so this can't stall for long.
+    private func drawings(for page: RenderedDocument) -> [Diagram: NSImage] {
+        let shown = Set(diagrams.keys.map(\.source))
+        let needed = Array(Set(page.diagrams.filter { shown.contains($0.source) }))
+        var images = [NSImage?](repeating: nil, count: needed.count)
+        images.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let buffer = buffer
+            DispatchQueue.concurrentPerform(iterations: needed.count) { buffer[$0] = DiagramLoader.draw(needed[$0]) }
+        }
+        return Dictionary(uniqueKeysWithValues: zip(needed, images).compactMap { key, image in image.map { (key, $0) } })
+    }
+
     // MARK: Printing
 
     /// Always prints the light palette, sized to the paper.
@@ -414,7 +488,11 @@ public final class MarkdownView: NSScrollView, NSTextViewDelegate {
         page.showsButtons = false
         page.appearance = NSAppearance(named: .aqua)
         page.css = css + "\nbody { padding: 0; max-width: none; font-size: 11px; background: #fff; }"
-        page.show(Renderer.render(markdown ?? "", sheet: Stylesheet([baseCSS, page.css], dark: false), baseURL: baseURL))
+        let sheet = Stylesheet([baseCSS, page.css], dark: false)
+        var document = Renderer.render(markdown ?? "", sheet: sheet, baseURL: baseURL)
+        let drawings = drawings(for: document)
+        if !drawings.isEmpty { document = Renderer.render(markdown ?? "", sheet: sheet, baseURL: baseURL) { drawings[$0] } }
+        page.show(document)
         page.textView.drawsBackground = false
         let view = page.textView
         view.layoutManager?.ensureLayout(for: view.textContainer!)
