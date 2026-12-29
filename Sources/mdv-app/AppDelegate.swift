@@ -66,11 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
             return
         }
-        let parts = url.path.components(separatedBy: "#")
-        let file = URL(fileURLWithPath: parts[0])
+        let file = URL(fileURLWithPath: url.path)
         if ["md", "markdown", "mdown", "mkd"].contains(file.pathExtension.lowercased()) {
             open(file)
-            if parts.count > 1 { windows.first { $0.url == file.standardizedFileURL }?.view.scroll(toAnchor: parts[1]) }
+            if let anchor = url.fragment { windows.first { $0.url == file.standardizedFileURL }?.view.scroll(toAnchor: anchor) }
         } else {
             // A document shouldn't be able to launch things; show the file instead.
             NSWorkspace.shared.activateFileViewerSelecting([file])
